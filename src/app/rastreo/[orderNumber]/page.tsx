@@ -47,6 +47,7 @@ const getStatusColor = (status: string) => {
     case "PENDIENTE":
       return "text-amber-500";
     case "PREPARADO":
+    case "ASIGNADO_A_GUIA":
       return "text-blue-500";
     case "EN_ENVIO":
       return "text-purple-500";
@@ -64,17 +65,20 @@ const getStatusLabel = (status: string) => {
     case "PENDIENTE":
       return "Pedido Recibido";
     case "PREPARADO":
+    case "ASIGNADO_A_GUIA":
       return "En Preparación";
     case "LLAMADO":
       return "Contactándote";
     case "EN_ENVIO":
+    case "DESPACHADO":
       return "En Camino";
     case "ENTREGADO":
       return "Entregado";
     case "ANULADO":
       return "Anulado";
     default:
-      return status;
+      // Nunca mostrar el código interno del estado al cliente.
+      return "Pedido en proceso";
   }
 };
 
@@ -140,6 +144,8 @@ export default function RastreoPage() {
   const [paymentError, setPaymentError] = useState<string | null>(null);
   const [mpUnavailable, setMpUnavailable] = useState(false);
   const [showYapePanel, setShowYapePanel] = useState(false);
+  // Pestaña de pago en línea cuando la tienda tiene Mercado Pago y Yape a la vez.
+  const [payTab, setPayTab] = useState<"mp" | "yape">("mp");
   const paymentRequest = useRef<AbortController | null>(null);
   const canPayWithMp = data?.paymentCapabilities?.mercadoPago === true && !mpUnavailable;
 
@@ -272,6 +278,14 @@ export default function RastreoPage() {
   const businessPhone = /^\d{7,15}$/.test(phoneDigits)
     ? `${data.businessPhone?.trim().startsWith("+") ? "+" : ""}${phoneDigits}`
     : null;
+  // Mercado Pago no reemplaza a Yape: si la tienda tiene ambos, el cliente elige.
+  const hasYapeDirect = Boolean(data.yapeDirectoEnabled && data.yapeDirectNumber);
+  const showPayTabs = canPayWithMp && hasYapeDirect;
+  const activePayTab = showPayTabs ? payTab : "mp";
+  const mpInReview =
+    typeof data.mercadoPagoInReview === "number" && data.mercadoPagoInReview > 0
+      ? data.mercadoPagoInReview
+      : null;
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-900 via-purple-900 to-slate-900">
@@ -437,10 +451,14 @@ export default function RastreoPage() {
           <div className="bg-gradient-to-r from-blue-500/10 to-cyan-500/10 backdrop-blur-lg rounded-3xl p-6 border border-blue-500/30">
             <h3 className="text-white font-semibold mb-1 flex items-center gap-2">
               <Send className="h-5 w-5 text-blue-400" />
-              Tu pedido fue despachado
+              {data.status === "EN_ENVIO" || data.status === "ENTREGADO"
+                ? "Tu pedido fue despachado"
+                : "Tu pedido tiene guía de envío"}
             </h3>
             <p className="text-white/50 text-xs mb-5">
-              {data.courier || "Courier"} ya tiene tu paquete en camino
+              {data.status === "EN_ENVIO" || data.status === "ENTREGADO"
+                ? `${data.courier || "Courier"} ya tiene tu paquete en camino`
+                : "Te avisaremos por WhatsApp cuando salga a despacho"}
             </p>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -604,18 +622,56 @@ export default function RastreoPage() {
         {clientState === "deuda" && (
           <div className="bg-white/5 backdrop-blur-lg rounded-3xl p-6 border border-white/10 space-y-4">
             <div>
-              <p className="text-white/60 text-sm">Saldo pendiente</p>
+              <p className="text-white/60 text-sm">Saldo contraentrega</p>
               <p className="text-amber-400 font-bold text-3xl">
                 S/ {data.totals.pendingAmount.toFixed(2)}
               </p>
             </div>
             <p className="text-white/70 text-sm">
-              Paga tu saldo para <span className="font-semibold text-white">habilitar tu código de entrega</span> y
-              recibir tu pedido. Sin pago no sale de despacho.
+              Tu pedido puede salir a despacho con este saldo. Paga tu saldo para{" "}
+              <span className="font-semibold text-white">habilitar tu código de entrega</span>: la entrega se
+              hace cuando la tienda valide el pago total.
             </p>
 
-            {canPayWithMp ? (
-              <>
+            {mpInReview !== null && (
+              <div role="status" className="bg-purple-500/10 border border-purple-500/20 rounded-xl p-3 flex items-start gap-2">
+                <Clock className="h-4 w-4 text-purple-300 mt-0.5 flex-shrink-0" />
+                <div>
+                  <p className="text-purple-100 text-sm font-semibold">
+                    Pago de S/ {mpInReview.toFixed(2)} en validación por la tienda
+                  </p>
+                  <p className="text-purple-200 text-xs leading-snug">
+                    Tu pago con Mercado Pago está en validación. Te avisaremos al aprobarse.
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {showPayTabs && mpInReview === null && (
+              <div role="tablist" aria-label="Paga en línea" className="grid grid-cols-2 gap-2 bg-black/20 p-1 rounded-2xl">
+                {([
+                  ["mp", "Mercado Pago"],
+                  ["yape", "Yape"],
+                ] as const).map(([tab, label]) => (
+                  <button
+                    key={tab}
+                    type="button"
+                    role="tab"
+                    aria-selected={activePayTab === tab}
+                    onClick={() => setPayTab(tab)}
+                    className={`py-2 rounded-xl text-sm font-semibold transition-colors ${activePayTab === tab
+                        ? "bg-[#4C2FB5] text-white"
+                        : "text-white/60 hover:text-white"
+                      }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {mpInReview !== null ? null : canPayWithMp ? (
+              activePayTab === "mp" && <>
                 <button
                   onClick={handlePayWithMp}
                   disabled={payingMp}
@@ -647,8 +703,8 @@ export default function RastreoPage() {
                 <div className="bg-purple-500/10 border border-purple-500/20 rounded-xl p-3 flex items-start gap-2">
                   <Lock className="h-4 w-4 text-purple-300 mt-0.5 flex-shrink-0" />
                   <p className="text-purple-200 text-xs leading-snug">
-                    Pagas en línea con tarjeta o Yape (dentro de Mercado Pago). El
-                    repartidor no cobra efectivo y tu código se activa al instante.
+                    Pagas en línea con tarjeta o Yape dentro de Mercado Pago. Cuando Mercado
+                    Pago lo aprueba, tu pago queda validado y se descuenta de tu saldo.
                   </p>
                 </div>
               </>
@@ -671,7 +727,17 @@ export default function RastreoPage() {
             )}
 
             {/* Yape directo — opcional, requiere flag + número del negocio */}
-            {data.yapeDirectoEnabled && data.yapeDirectNumber && (
+            {mpInReview === null && showPayTabs && activePayTab === "yape" && data.yapeDirectNumber && (
+              <YapePanel
+                orderNumber={orderNumber}
+                amount={data.totals.pendingAmount}
+                yapeNumber={data.yapeDirectNumber}
+                businessName={data.businessName}
+                qrImageUrl={data.yapeQrImageUrl}
+                onSubmitted={() => fetchTracking()}
+              />
+            )}
+            {mpInReview === null && !showPayTabs && data.yapeDirectoEnabled && data.yapeDirectNumber && (
               <>
                 <button
                   onClick={() => setShowYapePanel((v) => !v)}
