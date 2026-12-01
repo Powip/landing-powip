@@ -164,3 +164,50 @@ test("Shalom destination agency still wins over shippingOffice", () => {
   assert.match(html, /TEST SHALOM AGENCY/);
   assert.doesNotMatch(html, /TEST OTHER OFFICE/);
 });
+
+// Cotizaciones v2: saldo contraentrega, estado legible y Mercado Pago junto a Yape.
+test("an order with a guide shows a customer label and never claims it was shipped", () => {
+  const html = render(fixture({ status: "ASIGNADO_A_GUIA" }));
+  assert.doesNotMatch(html, /ASIGNADO_A_GUIA/);
+  assert.match(html, /En Preparación/);
+  assert.doesNotMatch(html, /fue despachado|ya tiene tu paquete/);
+  assert.match(html, /Te avisaremos por WhatsApp cuando salga a despacho/);
+});
+
+test("unknown statuses never leak the internal code", () => {
+  const html = render(fixture({ status: "SOME_INTERNAL_STATE" }));
+  assert.doesNotMatch(html, /SOME_INTERNAL_STATE/);
+});
+
+test("balance copy explains cash-on-delivery balance without wrong promises", () => {
+  const html = render(fixture({ status: "PREPARADO", shippingInfo: null, paymentCapabilities: { mercadoPago: true } }));
+  assert.match(html, /Saldo contraentrega/);
+  assert.match(html, /puede salir a despacho con este saldo/);
+  assert.doesNotMatch(html, /Sin pago no sale de despacho|no cobra efectivo|al instante/);
+  assert.match(html, /Cuando Mercado\s+Pago lo aprueba, tu pago queda validado/);
+});
+
+test("a store with Mercado Pago and Yape offers both as online payment tabs", () => {
+  const html = render(fixture({
+    status: "PREPARADO",
+    shippingInfo: null,
+    paymentCapabilities: { mercadoPago: true },
+    yapeDirectoEnabled: true,
+    yapeDirectNumber: "999123456",
+  }));
+  assert.match(html, /role="tablist"/);
+  assert.match(html, /role="tab"[^>]*>Mercado Pago</);
+  assert.match(html, /role="tab"[^>]*>Yape</);
+  assert.doesNotMatch(html, /¿Prefieres pagar por Yape\?/);
+});
+
+test("a Mercado Pago payment awaiting the store hides checkout and shows it in validation", () => {
+  const html = render(fixture({
+    status: "PREPARADO",
+    shippingInfo: null,
+    paymentCapabilities: { mercadoPago: true },
+    mercadoPagoInReview: 40,
+  }));
+  assert.match(html, /Pago de S\/ 40\.00 en validación por la tienda/);
+  assert.doesNotMatch(html, /Pagar S\/ 40\.00 con/);
+});

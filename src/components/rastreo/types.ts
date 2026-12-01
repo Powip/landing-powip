@@ -45,6 +45,8 @@ export interface TrackingData {
   paymentCapabilities?: {
     mercadoPago?: boolean;
   } | null;
+  // Monto pagado con Mercado Pago que la tienda aún no valida (no cuenta como pagado).
+  mercadoPagoInReview?: number | null;
   shippingInfo?: {
     shippingKey?: string | null;
     shippingCode?: string | null;
