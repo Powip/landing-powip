@@ -34,6 +34,7 @@ const offline = load("../src/components/repartidor/offline.ts", {});
 const actions = load("../src/components/repartidor/actions.ts", {}, { FormData, Blob, atob });
 const orderDetail = load("../src/components/repartidor/OrderDetail.tsx", { "./OrderCard": orderCard });
 const failedSheet = load("../src/components/repartidor/FailedSheet.tsx", { "./actions": actions, "./format": format });
+const codeSheet = load("../src/components/repartidor/CodeSheet.tsx", {});
 let resource;
 let hookArgs;
 const page = load("../src/app/rep/[token]/page.tsx", {
@@ -41,6 +42,7 @@ const page = load("../src/app/rep/[token]/page.tsx", {
   "@/components/repartidor/OrderCard": orderCard,
   "@/components/repartidor/OrderDetail": orderDetail,
   "@/components/repartidor/FailedSheet": failedSheet,
+  "@/components/repartidor/CodeSheet": codeSheet,
   "@/components/repartidor/format": format,
   "@/components/repartidor/useRepPortal": {
     NOT_FOUND: "Este link no existe o ya no está disponible.",
@@ -58,6 +60,7 @@ function order(overrides = {}) {
     mapsUrl: "https://www.google.com/maps/search/?api=1&query=-12,-77", paymentType: "COD",
     advancePaid: null, amountToCollect: 65, status: "ASSIGNED", cancelled: false,
     failureReason: null, failureNote: null,
+    code: { state: "ready", releaseStatus: "NONE", attemptsLeft: 5 }, deliveredVia: null,
     ...overrides,
   };
 }
@@ -154,21 +157,100 @@ test("rechazo al reintentar: se avisa con el pedido", () => {
   assert.match(html, /No se pudo registrar: ORD-000005: Este link ya no está activo\./);
 });
 
-test("detalle: «No pude entregar» y sin «Confirmar entrega» (llega con los códigos)", () => {
-  const html = renderToStaticMarkup(React.createElement(orderDetail.default, {
-    order: order(), showCollectAmount: true, onBack: () => {}, onFailed: () => {},
+function detail(overrides = {}) {
+  return renderToStaticMarkup(React.createElement(orderDetail.default, {
+    order: order(overrides), showCollectAmount: true, onBack: () => {}, onFailed: () => {},
+    onEnterCode: () => {}, onRequestRelease: async () => ({ ok: true }), onDeliverReleased: async () => ({ ok: true }),
   }));
+}
+
+test("detalle: «No pude entregar» y «Confirmar entrega» con código", () => {
+  const html = detail();
   assert.match(html, /Pedido ORD-000005/);
   assert.match(html, /No pude entregar/);
+  assert.match(html, /Confirmar entrega/);
+  assert.match(html, /El cliente no tiene su código/);
+  assert.doesNotMatch(html, /intentos?\./);
+  assert.match(detail({ status: "FAILED", failureReason: "RECHAZO" }), /Cambiar motivo de no entrega/);
+  const done = detail({ status: "DELIVERED", deliveredVia: "CODE", code: { state: "used", releaseStatus: "NONE", attemptsLeft: 5 } });
+  assert.doesNotMatch(done, /No pude entregar|Confirmar entrega/);
+  assert.match(done, /Entrega registrada/);
+  assert.match(done, /Confirmada con el código del cliente/);
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// Parte 3: códigos de entrega
+// ---------------------------------------------------------------------------------------------------------------
+
+test("detalle: intentos que quedan tras un error", () => {
+  assert.match(detail({ code: { state: "ready", releaseStatus: "NONE", attemptsLeft: 3 } }), /Te quedan 3 intentos\./);
+  assert.match(detail({ code: { state: "ready", releaseStatus: "NONE", attemptsLeft: 1 } }), /Te queda 1 intento\./);
+});
+
+test("detalle: código bloqueado no deja escribir y ofrece pedir la liberación", () => {
+  const html = detail({ code: { state: "locked", releaseStatus: "NONE", attemptsLeft: 0 } });
+  assert.match(html, /Código bloqueado/);
+  assert.match(html, /Pedir a la tienda que libere la entrega/);
   assert.doesNotMatch(html, /Confirmar entrega/);
-  const failed = renderToStaticMarkup(React.createElement(orderDetail.default, {
-    order: order({ status: "FAILED", failureReason: "RECHAZO" }), showCollectAmount: true, onBack: () => {}, onFailed: () => {},
+});
+
+test("detalle: esperando a la tienda, sin repetir el pedido; el código sigue sirviendo", () => {
+  const html = detail({ code: { state: "ready", releaseStatus: "REQUESTED", attemptsLeft: 5 } });
+  assert.match(html, /Esperando a la tienda/);
+  assert.match(html, /Confirmar entrega/);
+  assert.doesNotMatch(html, /El cliente no tiene su código/);
+});
+
+test("detalle: liberado por la tienda muestra «Entregar (liberado por la tienda)»", () => {
+  const html = detail({ code: { state: "ready", releaseStatus: "APPROVED", attemptsLeft: 5 } });
+  assert.match(html, /La tienda liberó esta entrega/);
+  assert.match(html, /Entregar \(liberado por la tienda\)/);
+  assert.doesNotMatch(html, /Confirmar entrega|El cliente no tiene su código/);
+  const done = detail({ status: "DELIVERED", deliveredVia: "OWNER_RELEASE", code: { state: "ready", releaseStatus: "APPROVED", attemptsLeft: 5 } });
+  assert.match(done, /Liberada por la tienda, sin código/);
+});
+
+test("detalle: rechazo de la tienda y pedido sin código", () => {
+  assert.match(detail({ code: { state: "ready", releaseStatus: "REJECTED", attemptsLeft: 5 } }), /La tienda no liberó la entrega/);
+  const missing = detail({ code: { state: "missing", releaseStatus: "NONE", attemptsLeft: 5 } });
+  assert.match(missing, /Este pedido no tiene código/);
+  assert.doesNotMatch(missing, /Confirmar entrega/);
+});
+
+test("hoja del código: 4 casillas numéricas y botón «Confirmar entrega»", () => {
+  const html = renderToStaticMarkup(React.createElement(codeSheet.default, {
+    order: order(), onClose: () => {}, onSubmit: async () => ({ ok: true }), onDelivered: () => {},
   }));
-  assert.match(failed, /Cambiar motivo de no entrega/);
-  const done = renderToStaticMarkup(React.createElement(orderDetail.default, {
-    order: order({ status: "DELIVERED" }), showCollectAmount: true, onBack: () => {}, onFailed: () => {},
-  }));
-  assert.doesNotMatch(done, /No pude entregar/);
+  assert.equal(html.match(/inputMode="numeric"|inputmode="numeric"/g)?.length, 4);
+  assert.match(html, /Dígito 1 de 4/);
+  assert.match(html, /ORD-000005 · Cliente Prueba/);
+  assert.match(html, /Confirmar entrega/);
+  assert.equal(codeSheet.onlyDigits("7 2-8 4 9"), "7284");
+});
+
+test("acciones del código: JSON con Idempotency-Key, URLs y mensajes del servidor", async () => {
+  assert.equal(actions.codeActionUrl("http://api", "TOK", "validar", "o-1"), "http://api/rep/TOK/validar");
+  assert.equal(actions.codeActionUrl("http://api", "TOK", "release-request", "o-1"), "http://api/rep/TOK/orders/o-1/release-request");
+  assert.equal(actions.codeActionUrl("http://api", "TOK", "deliver-released", "o 1"), "http://api/rep/TOK/orders/o%201/deliver-released");
+  let call;
+  const ok = await actions.postJson(async (url, init) => {
+    call = { url, init };
+    return new Response(JSON.stringify({ status: "DELIVERED", deliveredVia: "CODE" }), { status: 200 });
+  }, "http://api/rep/TOK/validar", "key-1", { orderId: "o-1", codigo: "0427" });
+  assert.equal(ok.ok, true);
+  assert.equal(ok.data.deliveredVia, "CODE");
+  assert.equal(call.init.headers["Idempotency-Key"], "key-1");
+  assert.equal(call.init.headers["Content-Type"], "application/json");
+  assert.deepEqual(JSON.parse(call.init.body), { orderId: "o-1", codigo: "0427" });
+  const wrong = await actions.postJson(async () => new Response(JSON.stringify({ message: "Código incorrecto. Te quedan 4 intentos." }), { status: 422 }), "u", "k", {});
+  assert.deepEqual({ ...wrong }, { ok: false, status: 422, message: "Código incorrecto. Te quedan 4 intentos." });
+  const noSignal = await actions.postJson(async () => { throw new TypeError("Failed to fetch"); }, "u", "k", null);
+  assert.equal(noSignal.status, 0);
+  assert.equal(noSignal.message, actions.NEED_SIGNAL);
+  const down = await actions.postJson(async () => new Response("", { status: 502 }), "u", "k", null);
+  assert.doesNotMatch(down.message, /Exception|502/);
+  const hidden = await actions.postJson(async () => new Response(JSON.stringify({ message: "Conflict Exception" }), { status: 409 }), "u", "k", null);
+  assert.doesNotMatch(hidden.message, /Exception/);
 });
 
 test("hoja «No pude entregar»: 5 motivos, nota y foto", () => {

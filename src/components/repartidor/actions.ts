@@ -65,6 +65,55 @@ export async function sendAction(
   return { kind: "rejected", message };
 }
 
+// Parte 3: código de entrega. Estas acciones NO van a la cola sin señal: el código se valida en el servidor
+// (diseño, sección 10), así que sin conexión se avisa y el repartidor reintenta.
+
+export type CodeAction = "validar" | "release-request" | "deliver-released";
+
+const SERVER_DOWN = "No se pudo registrar ahora. Intenta de nuevo en un momento.";
+export const NEED_SIGNAL = "Necesitas señal para validar el código. Intenta de nuevo cuando tengas conexión.";
+
+export type PostOutcome<T> =
+  | { ok: true; data: T }
+  | { ok: false; status: number; message: string };
+
+export function codeActionUrl(apiBase: string, token: string, action: CodeAction, orderId: string): string {
+  const base = `${apiBase}/rep/${encodeURIComponent(token)}`;
+  return action === "validar" ? `${base}/validar` : `${base}/orders/${encodeURIComponent(orderId)}/${action}`;
+}
+
+export async function postJson<T>(
+  fetchImpl: FetchLike,
+  url: string,
+  key: string,
+  body: Record<string, unknown> | null,
+): Promise<PostOutcome<T>> {
+  let response: Response;
+  try {
+    response = await fetchImpl(url, {
+      method: "POST",
+      headers: { "Idempotency-Key": key, ...(body ? { "Content-Type": "application/json" } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+      cache: "no-store",
+    });
+  } catch {
+    return { ok: false, status: 0, message: NEED_SIGNAL };
+  }
+  let parsed: unknown = null;
+  try {
+    parsed = await response.json();
+  } catch {
+    // respuesta sin JSON
+  }
+  if (response.ok) return { ok: true, data: parsed as T };
+  // El servidor ya manda el motivo en español (código errado, bloqueado, anulado…); se muestra tal cual.
+  const raw = (parsed as { message?: unknown } | null)?.message;
+  const text = typeof raw === "string" ? raw : Array.isArray(raw) && typeof raw[0] === "string" ? raw[0] : null;
+  if (text && !/Exception$|^Internal server error$/i.test(text)) return { ok: false, status: response.status, message: text };
+  if (response.status === 408 || response.status >= 500) return { ok: false, status: response.status, message: SERVER_DOWN };
+  return { ok: false, status: response.status, message: GENERIC_REJECT };
+}
+
 /** Reduce la foto en el celular (máx. 1600 px, JPG 0,8) para que suba rápido con mala señal. */
 export async function compressPhoto(file: File, maxSide = 1600, quality = 0.8): Promise<Blob> {
   try {

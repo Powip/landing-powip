@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useParams } from "next/navigation";
+import { useParams, useSearchParams } from "next/navigation";
 import {
   Package,
   CheckCircle2,
@@ -14,10 +14,17 @@ import {
   Lock,
   Download,
   ShieldCheck,
+  KeyRound,
 } from "lucide-react";
 import type { TrackingData, UpsellOffer } from "@/components/rastreo/types";
 import { resolveClientState } from "@/components/rastreo/clientState";
-import { getVisibleDeliveryCode, hasConfirmedFullPayment, shouldStopTrackingPolling } from "@/components/rastreo/deliveryCode";
+import {
+  getPrivateDeliveryCode,
+  getVisibleDeliveryCode,
+  hasConfirmedFullPayment,
+  shouldHintPrivateCode,
+  shouldStopTrackingPolling,
+} from "@/components/rastreo/deliveryCode";
 import AgencyPicker from "@/components/rastreo/AgencyPicker";
 import YapePanel from "@/components/rastreo/YapePanel";
 import UpsellList from "@/components/rastreo/UpsellList";
@@ -89,6 +96,8 @@ const getStatusLabel = (status: string) => {
 export default function RastreoPage() {
   const params = useParams();
   const orderNumber = params.orderNumber as string;
+  // Llave privada del cliente (?k=): solo con ella el servidor manda el código de entrega.
+  const accessKey = useSearchParams()?.get("k")?.trim() || "";
 
   // Anulado es terminal; entregado con deuda sigue consultando el pago.
   const {
@@ -98,7 +107,7 @@ export default function RastreoPage() {
     refetch: refetchTracking,
   } = usePollingResource<TrackingData>({
     url: orderNumber
-      ? `${process.env.NEXT_PUBLIC_API_VENTAS}/tracking/${orderNumber}`
+      ? `${process.env.NEXT_PUBLIC_API_VENTAS}/tracking/${orderNumber}${accessKey ? `?k=${encodeURIComponent(accessKey)}` : ""}`
       : null,
     intervalMs: 30000,
     cache: "no-store",
@@ -264,11 +273,14 @@ export default function RastreoPage() {
   const isDelivered = clientState === "cobrado";
   const isCancelled = clientState === "anulado";
   const deliveryCode = getVisibleDeliveryCode(data);
+  const privateCode = getPrivateDeliveryCode(data);
+  const hintPrivateCode = shouldHintPrivateCode(data);
   // Shalom manda su agencia en shalomDestinationAgency; Olva (y el resto) en shippingOffice.
   const pickupAgency =
     data.shippingInfo?.shalomDestinationAgency || data.shippingInfo?.shippingOffice || null;
-  const deliveryCodeBlocked = !isCancelled && !hasConfirmedFullPayment(data) &&
-    Boolean(data.deliveryCode || data.shippingInfo);
+  // La clave de agencia espera el pago total; el código privado de Powip no (en COD se paga al recibir).
+  const deliveryCodeBlocked = !isCancelled && !privateCode && !hasConfirmedFullPayment(data) &&
+    Boolean(data.shippingInfo);
   const upsellAntes = upsellOffers.filter((o) => o.showWhen === "antes" || o.showWhen === "ambos");
   const upsellDespues = upsellOffers.filter((o) => o.showWhen === "despues" || o.showWhen === "ambos");
   const customerAddress = [data.customer.district, data.customer.city, data.customer.province]
@@ -773,6 +785,46 @@ export default function RastreoPage() {
         {/* Upsell antes del pago */}
         {clientState === "deuda" && (
           <UpsellList orderNumber={orderNumber} offers={upsellAntes} onAdded={handleUpsellAdded} />
+        )}
+
+        {privateCode && (
+          <div
+            className="bg-[#027778]/15 border border-[#027778]/40 rounded-3xl p-6 space-y-3"
+            data-testid="private-delivery-code"
+          >
+            <h3 className="text-[#C0DDDE] font-semibold flex items-center gap-2">
+              <KeyRound className="h-5 w-5" />
+              {privateCode.used ? "Código de entrega usado" : "Tu código de entrega"}
+            </h3>
+            <div className="bg-black/20 border border-dashed border-[#C0DDDE]/40 rounded-2xl p-5 text-center">
+              <p className="text-white font-mono font-extrabold text-4xl tracking-[0.5em] mt-1">
+                {privateCode.code}
+              </p>
+            </div>
+            {privateCode.used ? (
+              <p className="text-white/60 text-sm">El repartidor ya lo usó para confirmar tu entrega.</p>
+            ) : (
+              <>
+                <p className="text-white/70 text-sm">
+                  Dáselo al repartidor solo cuando tengas el pedido en tus manos. Nadie de la tienda te lo pedirá por chat.
+                </p>
+                {privateCode.payOnDelivery !== null && (
+                  <p className="text-amber-200 text-sm font-semibold">
+                    Paga S/ {privateCode.payOnDelivery.toFixed(2)} al recibir.
+                  </p>
+                )}
+              </>
+            )}
+          </div>
+        )}
+
+        {hintPrivateCode && (
+          <div className="bg-white/5 border border-white/10 rounded-3xl p-5 flex items-start gap-3">
+            <KeyRound className="h-5 w-5 text-[#C0DDDE] mt-0.5 flex-shrink-0" />
+            <p className="text-white/70 text-sm">
+              Tu código de entrega está en el link que te enviamos por WhatsApp.
+            </p>
+          </div>
         )}
 
         {deliveryCodeBlocked && (

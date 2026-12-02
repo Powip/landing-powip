@@ -27,8 +27,33 @@ export interface RepartidorOrder {
   /** Solo en pedidos FAILED: motivo y nota que dejó el repartidor. */
   failureReason: RepartidorFailureReason | null;
   failureNote: string | null;
+  /** Código de entrega del pedido (parte 3). Nunca trae el código: solo su estado. */
+  code: RepartidorCodeState;
+  /** Cómo se confirmó la entrega: con el código del cliente o liberada por la tienda. */
+  deliveredVia: RepartidorDeliveredVia | null;
   /** Solo en el celular: la acción está en cola porque no había señal. */
   pendingSync?: boolean;
+}
+
+export type RepartidorDeliveredVia = "CODE" | "OWNER_RELEASE";
+export type RepartidorReleaseStatus = "NONE" | "REQUESTED" | "APPROVED" | "REJECTED";
+
+export interface RepartidorCodeState {
+  /** ready: se puede validar · locked: 5 errores · missing: sin código · void: anulado · used: ya validado. */
+  state: "ready" | "locked" | "missing" | "void" | "used";
+  /** Pedido de «entregar sin código»: APPROVED = la tienda liberó la entrega. */
+  releaseStatus: RepartidorReleaseStatus;
+  attemptsLeft: number;
+}
+
+/** Respuesta de validar o de entregar liberado. */
+export interface RepartidorDelivered {
+  orderId: string;
+  status: "DELIVERED";
+  deliveredVia: RepartidorDeliveredVia;
+  deliveredAt: string;
+  alreadyDelivered: boolean;
+  message: string;
 }
 
 export interface RepartidorLink {

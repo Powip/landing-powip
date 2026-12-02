@@ -79,6 +79,8 @@ export interface TrackingData {
     status: "activo" | "validado" | "expirado";
     expiresAt?: string | null;
   } | null;
+  /** El pedido tiene código de entrega de Powip activo (llega aunque falte la llave `k`; el código no). */
+  hasDeliveryCode?: boolean;
   deliveryChoice?: {
     mode: "agencia" | "domicilio";
     agencyId?: string | null;

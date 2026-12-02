@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { blobToDataUrl, sendAction } from "./actions";
+import { blobToDataUrl, type CodeAction, codeActionUrl, NEED_SIGNAL, postJson, sendAction } from "./actions";
 import {
   applyQueue,
   forgetLink,
@@ -12,13 +12,17 @@ import {
   saveCachedLink,
   saveQueue,
 } from "./offline";
-import type { RepartidorFailureReason, RepartidorLink } from "./types";
+import type { RepartidorDelivered, RepartidorFailureReason, RepartidorLink } from "./types";
 
 const POLL_MS = 20000;
 export const NOT_FOUND = "Este link no existe o ya no está disponible.";
 const GENERIC_ERROR = "No pudimos cargar tus pedidos. Revisa tu conexión y vuelve a abrir el link.";
 
 export type ActionResult = { kind: "sent" } | { kind: "queued" } | { kind: "rejected"; message: string };
+
+/** Resultado de las acciones del código (solo con señal; no se encolan). `status` 423 = código bloqueado. */
+export type CodeResult<T> = { ok: true; data: T } | { ok: false; status: number; message: string };
+type OrderRef = { orderId: string; orderNumber: string };
 
 export interface RepPortalState {
   data: RepartidorLink | null;
@@ -35,6 +39,12 @@ export interface RepPortalState {
     order: { orderId: string; orderNumber: string },
     input: { reason: RepartidorFailureReason; note: string | null; photo: Blob | null },
   ) => Promise<ActionResult>;
+  /** Valida el código del cliente y, si es correcto, marca el pedido entregado. */
+  validateCode: (order: OrderRef, codigo: string) => Promise<CodeResult<RepartidorDelivered>>;
+  /** Pide a la tienda que libere la entrega (el cliente no tiene su código). */
+  requestRelease: (order: OrderRef) => Promise<CodeResult<{ orderId: string; releaseStatus: "REQUESTED" }>>;
+  /** Marca entregado un pedido que la tienda liberó. */
+  deliverReleased: (order: OrderRef) => Promise<CodeResult<RepartidorDelivered>>;
 }
 
 function browserStore(): KeyValueStore | null {
@@ -197,6 +207,36 @@ export function useRepPortal(token: string, apiBase: string | undefined): RepPor
     [apiBase, load, setQueueBoth, token],
   );
 
+  // El código se valida en el servidor: sin señal no se encola (diseño, sección 10). Llave nueva por intento.
+  const codeAction = useCallback(
+    async <T,>(action: CodeAction, order: OrderRef, body: Record<string, unknown> | null): Promise<CodeResult<T>> => {
+      if (!apiBase) return { ok: false, status: 0, message: "Portal sin configurar." };
+      if (typeof navigator !== "undefined" && navigator.onLine === false) {
+        setOffline(true);
+        return { ok: false, status: 0, message: NEED_SIGNAL };
+      }
+      const outcome = await postJson<T>(fetch, codeActionUrl(apiBase, token, action, order.orderId), newIdempotencyKey(), body);
+      if (!outcome.ok && outcome.status === 0) setOffline(true);
+      // Éxito o rechazo (intentos que quedan, bloqueo, liberación): la lista se recarga para mostrar el estado real.
+      if (outcome.ok || outcome.status !== 0) await load();
+      return outcome;
+    },
+    [apiBase, load, token],
+  );
+
+  const validateCode = useCallback<RepPortalState["validateCode"]>(
+    (order, codigo) => codeAction("validar", order, { orderId: order.orderId, codigo }),
+    [codeAction],
+  );
+  const requestRelease = useCallback<RepPortalState["requestRelease"]>(
+    (order) => codeAction("release-request", order, null),
+    [codeAction],
+  );
+  const deliverReleased = useCallback<RepPortalState["deliverReleased"]>(
+    (order) => codeAction("deliver-released", order, null),
+    [codeAction],
+  );
+
   const shown = useMemo(() => (data ? { ...data, orders: applyQueue(data.orders, queue) } : null), [data, queue]);
 
   return {
@@ -209,5 +249,8 @@ export function useRepPortal(token: string, apiBase: string | undefined): RepPor
     rejected,
     dismissRejected: () => setRejected([]),
     markFailed,
+    validateCode,
+    requestRelease,
+    deliverReleased,
   };
 }

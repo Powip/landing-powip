@@ -2,7 +2,8 @@
 
 import { useState } from "react";
 import { useParams } from "next/navigation";
-import { AlertCircle, CheckCircle2, CloudOff, Link2, Truck, X } from "lucide-react";
+import { AlertCircle, ArrowRight, CheckCircle2, CloudOff, Link2, Truck, X } from "lucide-react";
+import CodeSheet from "@/components/repartidor/CodeSheet";
 import FailedSheet from "@/components/repartidor/FailedSheet";
 import OrderCard from "@/components/repartidor/OrderCard";
 import OrderDetail from "@/components/repartidor/OrderDetail";
@@ -26,6 +27,7 @@ function Unavailable({ message }: { message: string }) {
 // Portal del repartidor (Módulo Repartidor): link público por token, sin login.
 // Consulta cada 20 s; si la tienda anula el link o vence, la siguiente consulta trae active:false.
 // Parte 2: detalle del pedido, «No pude entregar» y uso sin señal (última lista guardada + cola de acciones).
+// Parte 3: confirmar con el código del cliente (solo con señal) o con la liberación de la tienda.
 export default function RepartidorPage() {
   const params = useParams();
   const token = typeof params.token === "string" ? params.token : "";
@@ -34,6 +36,8 @@ export default function RepartidorPage() {
   const [openId, setOpenId] = useState<string | null>(null);
   const [failingId, setFailingId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [codingId, setCodingId] = useState<string | null>(null);
+  const [confirmed, setConfirmed] = useState<{ orderNumber: string; customerName: string } | null>(null);
 
   if (loading) {
     return (
@@ -54,6 +58,7 @@ export default function RepartidorPage() {
   const failed = data.orders.filter((order) => order.status === "FAILED").length;
   const openOrder = data.orders.find((order) => order.orderId === openId) ?? null;
   const failingOrder = data.orders.find((order) => order.orderId === failingId) ?? null;
+  const codingOrder = data.orders.find((order) => order.orderId === codingId) ?? null;
 
   const banners = (
     <>
@@ -109,7 +114,56 @@ export default function RepartidorPage() {
     />
   );
 
+  const showConfirmed = (order: { orderNumber: string; customerName: string }) => {
+    setCodingId(null);
+    setConfirmed({ orderNumber: order.orderNumber, customerName: order.customerName });
+  };
+
+  const codeSheet = codingOrder && (
+    <CodeSheet
+      order={codingOrder}
+      onClose={() => setCodingId(null)}
+      onSubmit={(codigo) => portal.validateCode(codingOrder, codigo)}
+      onDelivered={() => showConfirmed(codingOrder)}
+    />
+  );
+
+  // Parte 3: pantalla de éxito al confirmar una entrega; «Siguiente entrega» vuelve a la lista.
+  const confirmedOverlay = confirmed && (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#1F2937]/80 p-6 font-sans"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="confirmed-title"
+    >
+      <div className="w-full max-w-sm rounded-2xl bg-white p-8 text-center shadow-lg">
+        <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-[#C0DDDE]">
+          <CheckCircle2 className="h-9 w-9 text-[#027778]" />
+        </div>
+        <h2 id="confirmed-title" className="font-heading text-xl font-bold text-[#1F2937]">
+          Entrega confirmada
+        </h2>
+        <p className="mt-1 text-sm text-[#6B7280]">
+          {confirmed.orderNumber} · {confirmed.customerName}
+        </p>
+        <button
+          type="button"
+          onClick={() => {
+            setConfirmed(null);
+            setOpenId(null);
+          }}
+          className="mt-6 flex w-full items-center justify-center gap-2 rounded-lg bg-[#4C2FB5] px-4 py-3 text-sm font-semibold text-white"
+        >
+          Siguiente entrega
+          <ArrowRight className="h-4 w-4" />
+        </button>
+      </div>
+    </div>
+  );
+
   if (openOrder) {
+    const toOutcome = (result: { ok: boolean; message?: string }) =>
+      result.ok ? ({ ok: true } as const) : ({ ok: false, message: result.message ?? "" } as const);
     return (
       <>
         <div className="sticky top-0 z-40">{banners}</div>
@@ -118,8 +172,21 @@ export default function RepartidorPage() {
           showCollectAmount={data.config.showCollectAmount}
           onBack={() => setOpenId(null)}
           onFailed={() => setFailingId(openOrder.orderId)}
+          onEnterCode={() => setCodingId(openOrder.orderId)}
+          onRequestRelease={async () => {
+            const result = await portal.requestRelease(openOrder);
+            if (result.ok) setNotice(`Avisamos a la tienda. Cuando libere ${openOrder.orderNumber}, podrás entregarlo sin código.`);
+            return toOutcome(result);
+          }}
+          onDeliverReleased={async () => {
+            const result = await portal.deliverReleased(openOrder);
+            if (result.ok) showConfirmed(openOrder);
+            return toOutcome(result);
+          }}
         />
         {sheet}
+        {codeSheet}
+        {confirmedOverlay}
       </>
     );
   }
