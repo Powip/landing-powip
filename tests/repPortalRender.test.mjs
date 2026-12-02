@@ -473,6 +473,14 @@ test("envío: Idempotency-Key, multipart y clasificación de la respuesta", asyn
   assert.doesNotMatch(hidden.message, /Exception/);
 });
 
+test("pedido reasignado o devuelto a preparado mientras no había señal: el 404 se descarta con aviso, sin reintentar", async () => {
+  const action = { type: "FAILED", key: "11111111-2222-4333-8444-555555555555", orderId: "o-1", orderNumber: "ORD-1",
+    reason: "OTRO", note: null, photo: null };
+  const stale = await actions.sendAction(
+    async () => new Response(JSON.stringify({ message: "Este pedido no está en tu ruta." }), { status: 404 }), "http://api", "TOK", action);
+  assert.deepEqual({ ...stale }, { kind: "rejected", message: "Este pedido no está en tu ruta." });
+});
+
 // Parte 5: cierre del día.
 const cashPaid = (amount, status = "PENDING") => ({ kind: "CASH", method: "EFECTIVO", amount, status });
 
