@@ -1,14 +1,17 @@
-import { MapPin, MessageCircle, Phone } from "lucide-react";
-import { money, PAYMENT_CHIP, whatsappHref } from "./format";
+import { ChevronRight, CloudOff, MapPin, MessageCircle, Phone } from "lucide-react";
+import { failureReasonLabel, money, PAYMENT_CHIP, whatsappHref } from "./format";
 import type { RepartidorOrder } from "./types";
 
 interface OrderCardProps {
   order: RepartidorOrder;
   showCollectAmount: boolean;
+  /** En la lista: abre el detalle del pedido (acciones del repartidor). */
+  onOpen?: () => void;
 }
 
-// Parte 1: solo lectura. Confirmar entrega, códigos y voucher llegan en las partes 2-5.
-export default function OrderCard({ order, showCollectAmount }: OrderCardProps) {
+// Tarjeta del pedido. En la lista lleva «Ver detalle»; las acciones (No pude entregar, y luego confirmar con código)
+// viven en el detalle.
+export default function OrderCard({ order, showCollectAmount, onOpen }: OrderCardProps) {
   const chip = PAYMENT_CHIP[order.paymentType];
   const delivered = order.status === "DELIVERED";
   const failed = order.status === "FAILED";
@@ -28,6 +31,11 @@ export default function OrderCard({ order, showCollectAmount }: OrderCardProps) 
           <span className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${chip.className}`}>{chip.label}</span>
           {delivered && <span className="rounded-full bg-green-100 px-2.5 py-1 text-[11px] font-semibold text-green-800">Entregado</span>}
           {failed && <span className="rounded-full bg-red-100 px-2.5 py-1 text-[11px] font-semibold text-red-700">No entregado</span>}
+          {order.pendingSync && (
+            <span className="flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-1 text-[11px] font-semibold text-amber-800">
+              <CloudOff className="h-3 w-3" /> Por enviar
+            </span>
+          )}
         </div>
       </div>
 
@@ -55,6 +63,13 @@ export default function OrderCard({ order, showCollectAmount }: OrderCardProps) 
           </>
         )}
       </dl>
+
+      {failed && (
+        <p data-testid="rep-failure" className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
+          {failureReasonLabel(order.failureReason)}
+          {order.failureNote ? ` · ${order.failureNote}` : ""}
+        </p>
+      )}
 
       {collect !== null && (
         <p className="pt-3 font-heading text-lg font-bold text-[#1F2937]">
@@ -104,6 +119,16 @@ export default function OrderCard({ order, showCollectAmount }: OrderCardProps) 
             </>
           )}
         </div>
+      )}
+
+      {onOpen && !delivered && (
+        <button
+          type="button"
+          onClick={onOpen}
+          className="mt-3 flex w-full items-center justify-center gap-1 rounded-lg bg-[#4C2FB5] px-4 py-2.5 text-sm font-semibold text-white"
+        >
+          Ver detalle <ChevronRight className="h-4 w-4" />
+        </button>
       )}
     </article>
   );

@@ -1,13 +1,13 @@
 "use client";
 
+import { useState } from "react";
 import { useParams } from "next/navigation";
-import { AlertCircle, Link2, Truck } from "lucide-react";
+import { AlertCircle, CheckCircle2, CloudOff, Link2, Truck, X } from "lucide-react";
+import FailedSheet from "@/components/repartidor/FailedSheet";
 import OrderCard from "@/components/repartidor/OrderCard";
-import { expiryLabel, todayLabel, UNAVAILABLE_REASON } from "@/components/repartidor/format";
-import type { RepartidorLink } from "@/components/repartidor/types";
-import { usePollingResource } from "@/lib/usePollingResource";
-
-const NOT_FOUND = "Este link no existe o ya no está disponible.";
+import OrderDetail from "@/components/repartidor/OrderDetail";
+import { expiryLabel, timeLabel, todayLabel, UNAVAILABLE_REASON } from "@/components/repartidor/format";
+import { NOT_FOUND, useRepPortal } from "@/components/repartidor/useRepPortal";
 
 function Unavailable({ message }: { message: string }) {
   return (
@@ -23,20 +23,17 @@ function Unavailable({ message }: { message: string }) {
   );
 }
 
-// Portal del repartidor (Módulo Repartidor, parte 1): link público por token, sin login y de solo lectura.
+// Portal del repartidor (Módulo Repartidor): link público por token, sin login.
 // Consulta cada 20 s; si la tienda anula el link o vence, la siguiente consulta trae active:false.
+// Parte 2: detalle del pedido, «No pude entregar» y uso sin señal (última lista guardada + cola de acciones).
 export default function RepartidorPage() {
   const params = useParams();
   const token = typeof params.token === "string" ? params.token : "";
-
-  const { data, loading, error } = usePollingResource<RepartidorLink>({
-    url: token ? `${process.env.NEXT_PUBLIC_API_VENTAS}/rep/${encodeURIComponent(token)}` : null,
-    intervalMs: 20000,
-    cache: "no-store",
-    notFoundMessage: NOT_FOUND,
-    genericErrorMessage: "No pudimos cargar tus pedidos. Revisa tu conexión y vuelve a abrir el link.",
-    shouldStopPolling: (link) => !link.active,
-  });
+  const portal = useRepPortal(token, process.env.NEXT_PUBLIC_API_VENTAS);
+  const { data, loading, error } = portal;
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [failingId, setFailingId] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   if (loading) {
     return (
@@ -54,9 +51,82 @@ export default function RepartidorPage() {
 
   const total = data.orders.length;
   const delivered = data.orders.filter((order) => order.status === "DELIVERED").length;
+  const failed = data.orders.filter((order) => order.status === "FAILED").length;
+  const openOrder = data.orders.find((order) => order.orderId === openId) ?? null;
+  const failingOrder = data.orders.find((order) => order.orderId === failingId) ?? null;
+
+  const banners = (
+    <>
+      {portal.offline && (
+        <div role="status" className="flex items-center gap-2 bg-amber-100 px-4 py-2 text-xs font-semibold text-amber-900">
+          <CloudOff className="h-4 w-4 shrink-0" />
+          <span>
+            Sin conexión{portal.savedAt ? ` · datos de las ${timeLabel(portal.savedAt)}` : ""}
+            {portal.pending > 0 ? ` · ${portal.pending} por enviar` : ""}
+          </span>
+        </div>
+      )}
+      {!portal.offline && portal.pending > 0 && (
+        <div role="status" className="bg-amber-50 px-4 py-2 text-xs font-semibold text-amber-900">
+          Enviando {portal.pending} {portal.pending === 1 ? "acción guardada" : "acciones guardadas"}…
+        </div>
+      )}
+      {portal.rejected.length > 0 && (
+        <div role="alert" className="flex items-start gap-2 bg-red-50 px-4 py-2 text-xs font-semibold text-red-700">
+          <span className="flex-1">No se pudo registrar: {portal.rejected.join(" · ")}</span>
+          <button type="button" onClick={portal.dismissRejected} aria-label="Cerrar aviso">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+      {notice && (
+        <div role="status" className="flex items-start gap-2 bg-[#C0DDDE] px-4 py-2 text-xs font-semibold text-[#027778]">
+          <CheckCircle2 className="h-4 w-4 shrink-0" />
+          <span className="flex-1">{notice}</span>
+          <button type="button" onClick={() => setNotice(null)} aria-label="Cerrar aviso">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+    </>
+  );
+
+  const sheet = failingOrder && (
+    <FailedSheet
+      order={failingOrder}
+      onClose={() => setFailingId(null)}
+      onSubmit={(input) => portal.markFailed(failingOrder, input)}
+      onDone={(result) => {
+        // Vuelve a la lista para seguir con la ruta.
+        setFailingId(null);
+        setOpenId(null);
+        setNotice(
+          result.kind === "queued"
+            ? `Sin señal: ${failingOrder.orderNumber} quedó guardado y se enviará al volver la conexión.`
+            : `${failingOrder.orderNumber} quedó como no entregado.`,
+        );
+      }}
+    />
+  );
+
+  if (openOrder) {
+    return (
+      <>
+        <div className="sticky top-0 z-40">{banners}</div>
+        <OrderDetail
+          order={openOrder}
+          showCollectAmount={data.config.showCollectAmount}
+          onBack={() => setOpenId(null)}
+          onFailed={() => setFailingId(openOrder.orderId)}
+        />
+        {sheet}
+      </>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[#F3F4F6] font-sans">
+      <div className="sticky top-0 z-40">{banners}</div>
       <div className="mx-auto max-w-md pb-8">
         <header className="bg-[#1F2937] px-5 pb-5 pt-6 text-center">
           <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-white/10">
@@ -84,6 +154,7 @@ export default function RepartidorPage() {
 
         <h2 className="px-4 pb-2 pt-4 text-[11px] font-bold uppercase tracking-wider text-[#6B7280]">
           Pedidos del día — {delivered} de {total} entregados
+          {failed > 0 ? ` · ${failed} no ${failed === 1 ? "entregado" : "entregados"}` : ""}
         </h2>
 
         {total === 0 ? (
@@ -93,7 +164,15 @@ export default function RepartidorPage() {
         ) : (
           <div className="space-y-3 px-4">
             {data.orders.map((order) => (
-              <OrderCard key={order.orderId} order={order} showCollectAmount={data.config.showCollectAmount} />
+              <OrderCard
+                key={order.orderId}
+                order={order}
+                showCollectAmount={data.config.showCollectAmount}
+                onOpen={() => {
+                  setNotice(null);
+                  setOpenId(order.orderId);
+                }}
+              />
             ))}
           </div>
         )}

@@ -1,4 +1,4 @@
-import type { RepartidorLinkStatus, RepartidorPaymentType } from "./types";
+import type { RepartidorFailureReason, RepartidorLinkStatus, RepartidorPaymentType } from "./types";
 
 const LIMA = "America/Lima";
 
@@ -36,4 +36,21 @@ export const UNAVAILABLE_REASON: Record<Exclude<RepartidorLinkStatus, "ACTIVE">,
 export function whatsappHref(phone: string): string {
   const digits = phone.replace(/\D/g, "");
   return `https://wa.me/${digits.length === 9 ? `51${digits}` : digits}`;
+}
+
+export const FAILURE_REASONS: Array<{ value: RepartidorFailureReason; label: string }> = [
+  { value: "NO_CONTESTA", label: "No contesta" },
+  { value: "DIRECCION_ERRADA", label: "Dirección errada" },
+  { value: "RECHAZO", label: "Rechazó el pedido" },
+  { value: "REPROGRAMAR", label: "Pidió reprogramar" },
+  { value: "OTRO", label: "Otro motivo" },
+];
+
+export function failureReasonLabel(reason: RepartidorFailureReason | null): string {
+  return FAILURE_REASONS.find((item) => item.value === reason)?.label ?? "Sin motivo";
+}
+
+/** «14:32» en hora de Lima. */
+export function timeLabel(value: string | number | Date): string {
+  return new Date(value).toLocaleTimeString("es-PE", { timeZone: LIMA, hour: "2-digit", minute: "2-digit", hour12: false });
 }

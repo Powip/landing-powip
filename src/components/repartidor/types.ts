@@ -6,6 +6,8 @@
 export type RepartidorPaymentType = "PREPAID" | "COD" | "COD_ADVANCE";
 export type RepartidorOrderStatus = "ASSIGNED" | "DELIVERED" | "FAILED";
 export type RepartidorLinkStatus = "ACTIVE" | "CLOSED" | "CANCELLED" | "EXPIRED";
+/** Motivos de «No pude entregar» (mismos valores que ms-ventas). */
+export type RepartidorFailureReason = "NO_CONTESTA" | "DIRECCION_ERRADA" | "RECHAZO" | "REPROGRAMAR" | "OTRO";
 
 export interface RepartidorOrder {
   orderId: string;
@@ -22,6 +24,11 @@ export interface RepartidorOrder {
   amountToCollect: number | null;
   status: RepartidorOrderStatus;
   cancelled: boolean;
+  /** Solo en pedidos FAILED: motivo y nota que dejó el repartidor. */
+  failureReason: RepartidorFailureReason | null;
+  failureNote: string | null;
+  /** Solo en el celular: la acción está en cola porque no había señal. */
+  pendingSync?: boolean;
 }
 
 export interface RepartidorLink {

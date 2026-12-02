@@ -7,9 +7,9 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
 
-// Portal del repartidor (parte 1): renderiza la página real con el polling simulado.
+// Portal del repartidor (partes 1 y 2): renderiza la página real con el hook del portal simulado.
 const require = createRequire(import.meta.url);
-function load(filename, dependencies) {
+function load(filename, dependencies, globals = {}) {
   const source = readFileSync(new URL(filename, import.meta.url), "utf8");
   const compiled = ts.transpileModule(source, {
     fileName: filename,
@@ -23,22 +23,32 @@ function load(filename, dependencies) {
     exports,
     require: (name) => name in dependencies ? dependencies[name] : require(name),
     process: { env: { NEXT_PUBLIC_API_VENTAS: "http://unit.test" } },
+    ...globals,
   });
   return exports;
 }
 
 const format = load("../src/components/repartidor/format.ts", {});
 const orderCard = load("../src/components/repartidor/OrderCard.tsx", { "./format": format });
+const offline = load("../src/components/repartidor/offline.ts", {});
+const actions = load("../src/components/repartidor/actions.ts", {}, { FormData, Blob, atob });
+const orderDetail = load("../src/components/repartidor/OrderDetail.tsx", { "./OrderCard": orderCard });
+const failedSheet = load("../src/components/repartidor/FailedSheet.tsx", { "./actions": actions, "./format": format });
 let resource;
-let pollingOptions;
+let hookArgs;
 const page = load("../src/app/rep/[token]/page.tsx", {
   "next/navigation": { useParams: () => ({ token: "TEST_TOKEN_43_CHARS" }) },
   "@/components/repartidor/OrderCard": orderCard,
+  "@/components/repartidor/OrderDetail": orderDetail,
+  "@/components/repartidor/FailedSheet": failedSheet,
   "@/components/repartidor/format": format,
-  "@/lib/usePollingResource": { usePollingResource: (options) => {
-    pollingOptions = options;
-    return resource;
-  } },
+  "@/components/repartidor/useRepPortal": {
+    NOT_FOUND: "Este link no existe o ya no está disponible.",
+    useRepPortal: (...args) => {
+      hookArgs = args;
+      return resource;
+    },
+  },
 }).default;
 
 function order(overrides = {}) {
@@ -47,6 +57,7 @@ function order(overrides = {}) {
     dniMasked: "•••••678", phone: "987654321", address: "Av. Prueba 123 · Lima", note: "Tocar timbre",
     mapsUrl: "https://www.google.com/maps/search/?api=1&query=-12,-77", paymentType: "COD",
     advancePaid: null, amountToCollect: 65, status: "ASSIGNED", cancelled: false,
+    failureReason: null, failureNote: null,
     ...overrides,
   };
 }
@@ -62,18 +73,17 @@ function link(overrides = {}) {
   };
 }
 
-function render(data, error = null) {
-  resource = { data, loading: false, error, refetch: () => {} };
+function render(data, error = null, extra = {}) {
+  resource = {
+    data, loading: false, error, offline: false, savedAt: null, pending: 0, rejected: [],
+    dismissRejected: () => {}, markFailed: async () => ({ kind: "sent" }), ...extra,
+  };
   return renderToStaticMarkup(React.createElement(page));
 }
 
-test("consulta el backend real cada 20 s y para cuando el link deja de estar activo", () => {
+test("usa el token de la URL y el backend real", () => {
   render(link());
-  assert.equal(pollingOptions.url, "http://unit.test/rep/TEST_TOKEN_43_CHARS");
-  assert.equal(pollingOptions.intervalMs, 20000);
-  assert.equal(pollingOptions.cache, "no-store");
-  assert.equal(pollingOptions.shouldStopPolling({ active: false }), true);
-  assert.equal(pollingOptions.shouldStopPolling({ active: true }), false);
+  assert.deepEqual(hookArgs, ["TEST_TOKEN_43_CHARS", "http://unit.test"]);
 });
 
 test("link activo: cabecera, contador y tarjetas sin botones de validar", () => {
@@ -87,6 +97,7 @@ test("link activo: cabecera, contador y tarjetas sin botones de validar", () => 
   assert.match(html, /Entregado/);
   assert.match(html, /Tocar timbre/);
   assert.doesNotMatch(html, /Validar|Confirmar entrega|código/i);
+  assert.match(html, /Ver detalle/);
 });
 
 test("monto oculto si la tienda lo apagó", () => {
@@ -118,4 +129,119 @@ test("token inválido (404): «Link no disponible»", () => {
 test("WhatsApp con 51 para celulares de 9 dígitos", () => {
   assert.equal(format.whatsappHref("987 654 321"), "https://wa.me/51987654321");
   assert.equal(format.whatsappHref("+51987654321"), "https://wa.me/51987654321");
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// Parte 2: «No pude entregar» y uso sin señal
+// ---------------------------------------------------------------------------------------------------------------
+
+test("pedido no entregado: chip, motivo y nota; contador de no entregados", () => {
+  const html = render(link({
+    orders: [order({ status: "FAILED", failureReason: "NO_CONTESTA", failureNote: "Toqué 3 veces" }), order({ orderId: "o-2" })],
+  }));
+  assert.match(html, /No entregado/);
+  assert.match(html, /No contesta · Toqué 3 veces/);
+  assert.match(html, /0 de 2 entregados · 1 no entregado/);
+});
+
+test("sin conexión: aviso con la hora de los datos y acciones por enviar", () => {
+  const html = render(link(), null, { offline: true, savedAt: "2026-12-02T19:32:00.000Z", pending: 1 });
+  assert.match(html, /Sin conexión · datos de las 14:32 · 1 por enviar/);
+});
+
+test("rechazo al reintentar: se avisa con el pedido", () => {
+  const html = render(link(), null, { rejected: ["ORD-000005: Este link ya no está activo."] });
+  assert.match(html, /No se pudo registrar: ORD-000005: Este link ya no está activo\./);
+});
+
+test("detalle: «No pude entregar» y sin «Confirmar entrega» (llega con los códigos)", () => {
+  const html = renderToStaticMarkup(React.createElement(orderDetail.default, {
+    order: order(), showCollectAmount: true, onBack: () => {}, onFailed: () => {},
+  }));
+  assert.match(html, /Pedido ORD-000005/);
+  assert.match(html, /No pude entregar/);
+  assert.doesNotMatch(html, /Confirmar entrega/);
+  const failed = renderToStaticMarkup(React.createElement(orderDetail.default, {
+    order: order({ status: "FAILED", failureReason: "RECHAZO" }), showCollectAmount: true, onBack: () => {}, onFailed: () => {},
+  }));
+  assert.match(failed, /Cambiar motivo de no entrega/);
+  const done = renderToStaticMarkup(React.createElement(orderDetail.default, {
+    order: order({ status: "DELIVERED" }), showCollectAmount: true, onBack: () => {}, onFailed: () => {},
+  }));
+  assert.doesNotMatch(done, /No pude entregar/);
+});
+
+test("hoja «No pude entregar»: 5 motivos, nota y foto", () => {
+  const html = renderToStaticMarkup(React.createElement(failedSheet.default, {
+    order: order(), onClose: () => {}, onSubmit: async () => ({ kind: "sent" }), onDone: () => {},
+  }));
+  for (const label of ["No contesta", "Dirección errada", "Rechazó el pedido", "Pidió reprogramar", "Otro motivo"]) {
+    assert.match(html, new RegExp(label));
+  }
+  assert.match(html, /Tomar o elegir foto/);
+  assert.match(html, /Registrar no entregado/);
+});
+
+function memoryStore() {
+  const map = new Map();
+  return { map, getItem: (k) => map.get(k) ?? null, setItem: (k, v) => map.set(k, v), removeItem: (k) => map.delete(k) };
+}
+
+test("caché sin señal: guarda, lee y olvida al anularse el link", () => {
+  const store = memoryStore();
+  offline.saveCachedLink(store, "T", link(), new Date("2026-12-02T19:32:00Z"));
+  assert.equal(offline.readCachedLink(store, "T").savedAt, "2026-12-02T19:32:00.000Z");
+  offline.saveQueue(store, "T", [{ key: "k" }]);
+  offline.forgetLink(store, "T");
+  assert.equal(offline.readCachedLink(store, "T"), null);
+  assert.equal(offline.readQueue(store, "T").length, 0);
+});
+
+test("cola: si la foto no cabe, guarda la acción sin foto", () => {
+  const store = memoryStore();
+  const setItem = store.setItem;
+  store.setItem = (k, v) => { if (v.includes("data:image")) throw new Error("QuotaExceeded"); setItem(k, v); };
+  offline.saveQueue(store, "T", [{ key: "k", photo: "data:image/jpeg;base64,AAAA" }]);
+  assert.equal(offline.readQueue(store, "T")[0].photo, null);
+});
+
+test("lo hecho sin señal se ve al instante como «Por enviar»; un entregado no cambia", () => {
+  const orders = [order(), order({ orderId: "o-2", status: "DELIVERED" })];
+  const queue = [
+    { type: "FAILED", key: "k1", orderId: "o-1", reason: "RECHAZO", note: "x" },
+    { type: "FAILED", key: "k2", orderId: "o-1", reason: "NO_CONTESTA", note: null },
+    { type: "FAILED", key: "k3", orderId: "o-2", reason: "NO_CONTESTA", note: null },
+  ];
+  const [first, second] = offline.applyQueue(orders, queue);
+  assert.equal(first.status, "FAILED");
+  assert.equal(first.failureReason, "NO_CONTESTA");
+  assert.equal(first.pendingSync, true);
+  assert.equal(second.status, "DELIVERED");
+  const html = renderToStaticMarkup(React.createElement(orderCard.default, { order: first, showCollectAmount: true }));
+  assert.match(html, /Por enviar/);
+});
+
+test("envío: Idempotency-Key, multipart y clasificación de la respuesta", async () => {
+  const action = { type: "FAILED", key: "11111111-2222-4333-8444-555555555555", orderId: "o-1", orderNumber: "ORD-1",
+    reason: "OTRO", note: "Portón cerrado", photo: "data:image/jpeg;base64,/9j/AA==" };
+  let call;
+  const ok = await actions.sendAction(async (url, init) => { call = { url, init }; return new Response("{}", { status: 200 }); },
+    "http://api", "TOK", action);
+  assert.deepEqual({ ...ok }, { kind: "sent" });
+  assert.equal(call.url, "http://api/rep/TOK/orders/o-1/failed");
+  assert.equal(call.init.headers["Idempotency-Key"], action.key);
+  assert.equal(call.init.body.get("reason"), "OTRO");
+  assert.equal(call.init.body.get("note"), "Portón cerrado");
+  assert.equal(call.init.body.get("photo").type, "image/jpeg");
+  const offlineResult = await actions.sendAction(async () => { throw new TypeError("Failed to fetch"); }, "http://api", "TOK", action);
+  assert.deepEqual({ ...offlineResult }, { kind: "retry" });
+  const down = await actions.sendAction(async () => new Response("", { status: 503 }), "http://api", "TOK", action);
+  assert.deepEqual({ ...down }, { kind: "retry" });
+  const rejected = await actions.sendAction(
+    async () => new Response(JSON.stringify({ message: "Este link ya no está activo." }), { status: 409 }), "http://api", "TOK", action);
+  assert.deepEqual({ ...rejected }, { kind: "rejected", message: "Este link ya no está activo." });
+  const hidden = await actions.sendAction(
+    async () => new Response(JSON.stringify({ message: "Bad Request Exception" }), { status: 400 }), "http://api", "TOK", action);
+  assert.equal(hidden.kind, "rejected");
+  assert.doesNotMatch(hidden.message, /Exception/);
 });
