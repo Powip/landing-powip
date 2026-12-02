@@ -1,15 +1,21 @@
 "use client";
 
 import { type ReactNode, useState } from "react";
-import { ArrowLeft, CheckCircle2, Clock, KeyRound, Loader2, Lock, ShieldCheck, XCircle } from "lucide-react";
+import { ArrowLeft, Banknote, CheckCircle2, Clock, CloudOff, KeyRound, Loader2, Lock, ShieldCheck, Smartphone, XCircle } from "lucide-react";
+import { money } from "./format";
 import OrderCard from "./OrderCard";
-import type { RepartidorOrder } from "./types";
+import type { RepartidorCollectKind, RepartidorDriverPayment, RepartidorOrder } from "./types";
 
 type Outcome = { ok: true } | { ok: false; message: string };
 
 interface OrderDetailProps {
   order: RepartidorOrder;
   showCollectAmount: boolean;
+  /** Lo que la tienda activó en el link (parte 4). */
+  allowVoucher: boolean;
+  allowCash: boolean;
+  /** Abre la hoja de cobro: efectivo o voucher. */
+  onCollect: (kind: RepartidorCollectKind) => void;
   onBack: () => void;
   onFailed: () => void;
   /** Abre la hoja para escribir el código del cliente. */
@@ -21,6 +27,25 @@ interface OrderDetailProps {
 }
 
 const MAX_ATTEMPTS = 5;
+
+/** Estado de un cobro del repartidor, como lo ve él en el detalle. */
+export function driverPaymentLabel(payment: RepartidorDriverPayment): { text: string; className: string } {
+  const what = payment.kind === "CASH" ? "Efectivo" : "Voucher";
+  const amount = payment.amount !== null ? ` ${money(payment.amount)}` : "";
+  switch (payment.status) {
+    case "QUEUED":
+      return { text: `${what}${amount} · por enviar`, className: "bg-amber-100 text-amber-800" };
+    case "PAID":
+      return { text: `${what}${amount} · validado`, className: "bg-green-100 text-green-800" };
+    case "REJECTED":
+      return { text: `${what}${amount} · rechazado`, className: "bg-red-100 text-red-700" };
+    default:
+      return {
+        text: payment.kind === "CASH" ? `Efectivo${amount} · por validar` : `Voucher enviado${amount} · por validar`,
+        className: "bg-[#C0DDDE] text-[#027778]",
+      };
+  }
+}
 
 function Box({ tone, icon, title, children }: { tone: "info" | "warn" | "error" | "ok"; icon: ReactNode; title: string; children?: ReactNode }) {
   const tones = {
@@ -45,6 +70,9 @@ function Box({ tone, icon, title, children }: { tone: "info" | "warn" | "error" 
 export default function OrderDetail({
   order,
   showCollectAmount,
+  allowVoucher,
+  allowCash,
+  onCollect,
   onBack,
   onFailed,
   onEnterCode,
@@ -57,6 +85,10 @@ export default function OrderDetail({
   const { state, releaseStatus, attemptsLeft } = order.code;
   const released = releaseStatus === "APPROVED" && state === "ready";
   const canAskRelease = !closed && (state === "ready" || state === "locked") && releaseStatus !== "REQUESTED" && !released;
+  // Parte 4: con saldo sin cubrir el servidor no acepta el código; primero se registra el cobro.
+  const mustCollect = !order.cancelled && order.needsCollection;
+  const payments = order.driverPayments ?? [];
+  const rejectedPayment = payments.some((payment) => payment.status === "REJECTED");
 
   const run = async (kind: "release" | "deliver", action: () => Promise<Outcome>) => {
     setBusy(kind);
@@ -78,6 +110,57 @@ export default function OrderDetail({
 
         <div className="space-y-3 p-4">
           <OrderCard order={order} showCollectAmount={showCollectAmount} />
+
+          {mustCollect && (
+            <section data-testid="rep-collect" className="rounded-xl border border-[#4C2FB5]/30 bg-white p-4">
+              <p className="font-heading text-lg font-bold text-[#1F2937]">
+                {order.uncoveredAmount !== null ? `Cobrar ${money(order.uncoveredAmount)}` : "Cobra al cliente"}
+              </p>
+              <p className="mt-0.5 text-xs text-[#6B7280]">
+                {rejectedPayment ? "La tienda rechazó un cobro anterior. Vuelve a cobrar el saldo." : "Registra el cobro antes de confirmar la entrega."}
+              </p>
+              <div className="mt-3 space-y-2">
+                {allowCash && (
+                  <button
+                    type="button"
+                    onClick={() => onCollect("CASH")}
+                    className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#4C2FB5] px-4 py-3 text-sm font-semibold text-white"
+                  >
+                    <Banknote className="h-4 w-4" />
+                    Me pagó en efectivo
+                  </button>
+                )}
+                {allowVoucher && (
+                  <button
+                    type="button"
+                    onClick={() => onCollect("VOUCHER")}
+                    className="flex w-full items-center justify-center gap-2 rounded-lg border border-[#4C2FB5] bg-white px-4 py-3 text-sm font-semibold text-[#4C2FB5]"
+                  >
+                    <Smartphone className="h-4 w-4" />
+                    Me pagó con Yape/Plin (subir foto)
+                  </button>
+                )}
+                {!allowCash && !allowVoucher && (
+                  <p className="text-xs font-semibold text-amber-800">La tienda no activó el cobro en este link. Pídele que libere la entrega.</p>
+                )}
+              </div>
+            </section>
+          )}
+
+          {payments.length > 0 && (
+            <ul data-testid="rep-payments" className="flex flex-wrap gap-2">
+              {payments.map((payment, index) => {
+                const label = driverPaymentLabel(payment);
+                return (
+                  // Lista corta, en el orden en que se registró: el índice basta como clave.
+                  <li key={index} className={`flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold ${label.className}`}>
+                    {payment.status === "QUEUED" && <CloudOff className="h-3 w-3" />}
+                    {label.text}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
 
           {order.status === "DELIVERED" && (
             <Box tone="ok" icon={<CheckCircle2 className="h-4 w-4" />} title="Entrega registrada">
@@ -107,12 +190,13 @@ export default function OrderDetail({
               <button
                 type="button"
                 onClick={onEnterCode}
-                disabled={busy !== null}
+                disabled={busy !== null || mustCollect}
                 className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#4C2FB5] px-4 py-3 text-sm font-semibold text-white disabled:opacity-40"
               >
                 <KeyRound className="h-4 w-4" />
                 Confirmar entrega
               </button>
+              {mustCollect && <p className="text-center text-xs text-[#6B7280]">Primero registra el cobro.</p>}
               {attemptsLeft < MAX_ATTEMPTS && (
                 <p className="text-center text-xs font-semibold text-amber-800">
                   {attemptsLeft === 1 ? "Te queda 1 intento." : `Te quedan ${attemptsLeft} intentos.`}

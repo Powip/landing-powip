@@ -33,6 +33,24 @@ export interface RepartidorOrder {
   deliveredVia: RepartidorDeliveredVia | null;
   /** Solo en el celular: la acción está en cola porque no había señal. */
   pendingSync?: boolean;
+  /** Parte 4: falta cobrar (efectivo o voucher) antes de confirmar la entrega. */
+  needsCollection: boolean;
+  /** Saldo que el repartidor aún no cubrió; null si la tienda oculta los montos. */
+  uncoveredAmount: number | null;
+  /** Cobros que el repartidor registró desde el link y su validación en Finanzas. */
+  driverPayments: RepartidorDriverPayment[];
+}
+
+export type RepartidorCollectKind = "VOUCHER" | "CASH";
+export type RepartidorVoucherMethod = "YAPE" | "PLIN" | "TRANSFERENCIA";
+
+export interface RepartidorDriverPayment {
+  kind: RepartidorCollectKind;
+  method: string;
+  /** null si la tienda oculta los montos. */
+  amount: number | null;
+  /** QUEUED: solo en el celular, guardado sin señal. */
+  status: "PENDING" | "PAID" | "REJECTED" | "QUEUED";
 }
 
 export type RepartidorDeliveredVia = "CODE" | "OWNER_RELEASE";

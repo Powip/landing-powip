@@ -32,9 +32,10 @@ const format = load("../src/components/repartidor/format.ts", {});
 const orderCard = load("../src/components/repartidor/OrderCard.tsx", { "./format": format });
 const offline = load("../src/components/repartidor/offline.ts", {});
 const actions = load("../src/components/repartidor/actions.ts", {}, { FormData, Blob, atob });
-const orderDetail = load("../src/components/repartidor/OrderDetail.tsx", { "./OrderCard": orderCard });
+const orderDetail = load("../src/components/repartidor/OrderDetail.tsx", { "./OrderCard": orderCard, "./format": format });
 const failedSheet = load("../src/components/repartidor/FailedSheet.tsx", { "./actions": actions, "./format": format });
 const codeSheet = load("../src/components/repartidor/CodeSheet.tsx", {});
+const collectSheet = load("../src/components/repartidor/CollectSheet.tsx", { "./actions": actions, "./format": format });
 let resource;
 let hookArgs;
 const page = load("../src/app/rep/[token]/page.tsx", {
@@ -43,6 +44,7 @@ const page = load("../src/app/rep/[token]/page.tsx", {
   "@/components/repartidor/OrderDetail": orderDetail,
   "@/components/repartidor/FailedSheet": failedSheet,
   "@/components/repartidor/CodeSheet": codeSheet,
+  "@/components/repartidor/CollectSheet": collectSheet,
   "@/components/repartidor/format": format,
   "@/components/repartidor/useRepPortal": {
     NOT_FOUND: "Este link no existe o ya no está disponible.",
@@ -61,6 +63,7 @@ function order(overrides = {}) {
     advancePaid: null, amountToCollect: 65, status: "ASSIGNED", cancelled: false,
     failureReason: null, failureNote: null,
     code: { state: "ready", releaseStatus: "NONE", attemptsLeft: 5 }, deliveredVia: null,
+    needsCollection: false, uncoveredAmount: 0, driverPayments: [],
     ...overrides,
   };
 }
@@ -159,7 +162,8 @@ test("rechazo al reintentar: se avisa con el pedido", () => {
 
 function detail(overrides = {}) {
   return renderToStaticMarkup(React.createElement(orderDetail.default, {
-    order: order(overrides), showCollectAmount: true, onBack: () => {}, onFailed: () => {},
+    order: order(overrides), showCollectAmount: true, allowVoucher: true, allowCash: true, onCollect: () => {},
+    onBack: () => {}, onFailed: () => {},
     onEnterCode: () => {}, onRequestRelease: async () => ({ ok: true }), onDeliverReleased: async () => ({ ok: true }),
   }));
 }
@@ -301,6 +305,107 @@ test("lo hecho sin señal se ve al instante como «Por enviar»; un entregado no
   assert.equal(second.status, "DELIVERED");
   const html = renderToStaticMarkup(React.createElement(orderCard.default, { order: first, showCollectAmount: true }));
   assert.match(html, /Por enviar/);
+});
+
+test("parte 4: con saldo sin cubrir pide cobrar antes del código", () => {
+  const html = detail({ needsCollection: true, uncoveredAmount: 65 });
+  assert.match(html, /Cobrar S\/ 65\.00/);
+  assert.match(html, /Me pagó en efectivo/);
+  assert.match(html, /Me pagó con Yape\/Plin \(subir foto\)/);
+  assert.match(html, /Primero registra el cobro\./);
+  assert.match(html, /<button[^>]*disabled=""[^>]*>.*?Confirmar entrega/);
+  const hidden = detail({ needsCollection: true, uncoveredAmount: null });
+  const hiddenSection = hidden.slice(hidden.indexOf("data-testid=\"rep-collect\""));
+  assert.match(hiddenSection, /Cobra al cliente/);
+  assert.doesNotMatch(hiddenSection, /Cobrar S\//);
+  const onlyCash = renderToStaticMarkup(React.createElement(orderDetail.default, {
+    order: order({ needsCollection: true, uncoveredAmount: 65 }), showCollectAmount: true, allowVoucher: false, allowCash: true,
+    onCollect: () => {}, onBack: () => {}, onFailed: () => {}, onEnterCode: () => {},
+    onRequestRelease: async () => ({ ok: true }), onDeliverReleased: async () => ({ ok: true }),
+  }));
+  assert.doesNotMatch(onlyCash, /Yape\/Plin/);
+});
+
+test("parte 4: cobros registrados con su estado; sin saldo ya se puede confirmar", () => {
+  const html = detail({
+    driverPayments: [
+      { kind: "VOUCHER", method: "YAPE", amount: 40, status: "PENDING" },
+      { kind: "CASH", method: "EFECTIVO", amount: 25, status: "PENDING" },
+    ],
+  });
+  assert.match(html, /Voucher enviado S\/ 40\.00 · por validar/);
+  assert.match(html, /Efectivo S\/ 25\.00 · por validar/);
+  assert.doesNotMatch(html, /Me pagó en efectivo|Primero registra el cobro/);
+  const rejected = detail({ needsCollection: true, uncoveredAmount: 40, driverPayments: [{ kind: "VOUCHER", method: "PLIN", amount: 40, status: "REJECTED" }] });
+  assert.match(rejected, /Voucher S\/ 40\.00 · rechazado/);
+  assert.match(rejected, /rechazó un cobro anterior/);
+  const card = renderToStaticMarkup(React.createElement(orderCard.default, {
+    order: order({ driverPayments: [{ kind: "CASH", method: "EFECTIVO", amount: 65, status: "PENDING" }] }), showCollectAmount: true,
+  }));
+  assert.match(card, /Cobro por validar/);
+});
+
+test("hoja de cobro: voucher con medio, monto, cámara y «Enviar»; efectivo con monto", () => {
+  const props = { order: order({ needsCollection: true, uncoveredAmount: 65 }), onClose: () => {}, onSubmit: async () => ({ kind: "sent" }), onDone: () => {} };
+  const voucher = renderToStaticMarkup(React.createElement(collectSheet.default, { ...props, kind: "VOUCHER" }));
+  for (const label of ["Yape", "Plin", "Transferencia", "Tomar foto del voucher", "Enviar"]) assert.match(voucher, new RegExp(label));
+  assert.match(voucher, /accept="image\/\*"/);
+  assert.match(voucher, /capture="environment"/);
+  assert.match(voucher, /value="65"/);
+  const cash = renderToStaticMarkup(React.createElement(collectSheet.default, { ...props, kind: "CASH" }));
+  assert.match(cash, /Me pagó en efectivo/);
+  assert.match(cash, /Registrar efectivo/);
+  assert.doesNotMatch(cash, /capture=/);
+  const hidden = renderToStaticMarkup(React.createElement(collectSheet.default, { ...props, kind: "CASH", order: order({ needsCollection: true, uncoveredAmount: null }) }));
+  assert.doesNotMatch(hidden, /collect-amount/);
+  assert.equal(collectSheet.parseAmount("49,90"), 49.9);
+  assert.equal(collectSheet.parseAmount("0"), null);
+  assert.equal(collectSheet.parseAmount("1.234"), null);
+  assert.equal(collectSheet.parseAmount(""), null);
+});
+
+test("parte 4: voucher en multipart con foto y efectivo en JSON, ambos con Idempotency-Key", async () => {
+  const calls = [];
+  const fetchImpl = async (url, init) => { calls.push({ url, init }); return new Response("{}", { status: 200 }); };
+  const voucher = { type: "VOUCHER", key: "v-key", orderId: "o-1", orderNumber: "ORD-1", method: "PLIN", amount: 40,
+    photo: "data:image/jpeg;base64,/9j/AA==" };
+  const cash = { type: "CASH", key: "c-key", orderId: "o-1", orderNumber: "ORD-1", method: null, amount: null, photo: null };
+  await actions.sendAction(fetchImpl, "http://api", "TOK", voucher);
+  await actions.sendAction(fetchImpl, "http://api", "TOK", cash);
+  assert.equal(calls[0].url, "http://api/rep/TOK/orders/o-1/voucher");
+  assert.equal(calls[0].init.headers["Idempotency-Key"], "v-key");
+  assert.equal(calls[0].init.body.get("method"), "PLIN");
+  assert.equal(calls[0].init.body.get("amount"), "40");
+  assert.equal(calls[0].init.body.get("file").type, "image/jpeg");
+  assert.equal(calls[1].url, "http://api/rep/TOK/orders/o-1/cash");
+  assert.equal(calls[1].init.headers["Content-Type"], "application/json");
+  assert.equal(calls[1].init.body, "{}");
+  assert.equal(actions.actionBody({ ...cash, amount: 12.5 }), '{"amount":12.5}');
+});
+
+test("parte 4: cobro guardado sin señal se ve como «por enviar» y cubre el saldo", () => {
+  const [partial] = offline.applyQueue([order({ needsCollection: true, uncoveredAmount: 65 })], [
+    { type: "CASH", key: "k1", orderId: "o-1", method: null, amount: 40, photo: null },
+  ]);
+  assert.equal(partial.needsCollection, true);
+  assert.equal(partial.uncoveredAmount, 25);
+  assert.equal(partial.pendingSync, true);
+  assert.deepEqual({ ...partial.driverPayments[0] }, { kind: "CASH", method: "EFECTIVO", amount: 40, status: "QUEUED" });
+  const [full] = offline.applyQueue([order({ needsCollection: true, uncoveredAmount: 65 })], [
+    { type: "VOUCHER", key: "k2", orderId: "o-1", method: "YAPE", amount: null, photo: "data:image/jpeg;base64,AA" },
+  ]);
+  assert.equal(full.needsCollection, false);
+  assert.equal(full.driverPayments[0].amount, 65);
+  const hiddenAmounts = offline.applyQueue([order({ needsCollection: true, uncoveredAmount: null })], [
+    { type: "CASH", key: "k3", orderId: "o-1", method: null, amount: null, photo: null },
+  ])[0];
+  assert.equal(hiddenAmounts.needsCollection, false);
+  const html = renderToStaticMarkup(React.createElement(orderDetail.default, {
+    order: partial, showCollectAmount: true, allowVoucher: true, allowCash: true, onCollect: () => {}, onBack: () => {},
+    onFailed: () => {}, onEnterCode: () => {}, onRequestRelease: async () => ({ ok: true }), onDeliverReleased: async () => ({ ok: true }),
+  }));
+  assert.match(html, /Efectivo S\/ 40\.00 · por enviar/);
+  assert.match(html, /Cobrar S\/ 25\.00/);
 });
 
 test("envío: Idempotency-Key, multipart y clasificación de la respuesta", async () => {

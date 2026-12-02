@@ -12,7 +12,7 @@ import {
   saveCachedLink,
   saveQueue,
 } from "./offline";
-import type { RepartidorDelivered, RepartidorFailureReason, RepartidorLink } from "./types";
+import type { RepartidorCollectKind, RepartidorDelivered, RepartidorFailureReason, RepartidorLink, RepartidorVoucherMethod } from "./types";
 
 const POLL_MS = 20000;
 export const NOT_FOUND = "Este link no existe o ya no está disponible.";
@@ -40,6 +40,11 @@ export interface RepPortalState {
     input: { reason: RepartidorFailureReason; note: string | null; photo: Blob | null },
   ) => Promise<ActionResult>;
   /** Valida el código del cliente y, si es correcto, marca el pedido entregado. */
+  /** Parte 4: «Me pagó en efectivo» o voucher con foto. Sin señal queda en cola, como «No pude entregar». */
+  collect: (
+    order: OrderRef,
+    input: { kind: RepartidorCollectKind; method: RepartidorVoucherMethod | null; amount: number | null; photo: Blob | null },
+  ) => Promise<ActionResult>;
   validateCode: (order: OrderRef, codigo: string) => Promise<CodeResult<RepartidorDelivered>>;
   /** Pide a la tienda que libere la entrega (el cliente no tiene su código). */
   requestRelease: (order: OrderRef) => Promise<CodeResult<{ orderId: string; releaseStatus: "REQUESTED" }>>;
@@ -178,18 +183,9 @@ export function useRepPortal(token: string, apiBase: string | undefined): RepPor
     };
   }, [flush, load, store, token, url]);
 
-  const markFailed = useCallback<RepPortalState["markFailed"]>(
-    async (order, input) => {
-      const action: QueuedAction = {
-        type: "FAILED",
-        key: newIdempotencyKey(),
-        orderId: order.orderId,
-        orderNumber: order.orderNumber,
-        reason: input.reason,
-        note: input.note?.trim() || null,
-        photo: input.photo ? await blobToDataUrl(input.photo) : null,
-        createdAt: new Date().toISOString(),
-      };
+  /** Envía la acción; sin señal o con el servidor caído la deja en cola con su llave. */
+  const submitAction = useCallback(
+    async (action: QueuedAction): Promise<ActionResult> => {
       if (!apiBase) return { kind: "rejected", message: "Portal sin configurar." };
       const outcome =
         typeof navigator !== "undefined" && navigator.onLine === false
@@ -205,6 +201,36 @@ export function useRepPortal(token: string, apiBase: string | undefined): RepPor
       return { kind: "sent" };
     },
     [apiBase, load, setQueueBoth, token],
+  );
+
+  const markFailed = useCallback<RepPortalState["markFailed"]>(
+    async (order, input) =>
+      submitAction({
+        type: "FAILED",
+        key: newIdempotencyKey(),
+        orderId: order.orderId,
+        orderNumber: order.orderNumber,
+        reason: input.reason,
+        note: input.note?.trim() || null,
+        photo: input.photo ? await blobToDataUrl(input.photo) : null,
+        createdAt: new Date().toISOString(),
+      }),
+    [submitAction],
+  );
+
+  const collect = useCallback<RepPortalState["collect"]>(
+    async (order, input) =>
+      submitAction({
+        type: input.kind,
+        key: newIdempotencyKey(),
+        orderId: order.orderId,
+        orderNumber: order.orderNumber,
+        method: input.kind === "VOUCHER" ? input.method : null,
+        amount: input.amount,
+        photo: input.photo ? await blobToDataUrl(input.photo) : null,
+        createdAt: new Date().toISOString(),
+      }),
+    [submitAction],
   );
 
   // El código se valida en el servidor: sin señal no se encola (diseño, sección 10). Llave nueva por intento.
@@ -249,6 +275,7 @@ export function useRepPortal(token: string, apiBase: string | undefined): RepPor
     rejected,
     dismissRejected: () => setRejected([]),
     markFailed,
+    collect,
     validateCode,
     requestRelease,
     deliverReleased,

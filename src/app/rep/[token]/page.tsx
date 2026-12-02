@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useParams } from "next/navigation";
 import { AlertCircle, ArrowRight, CheckCircle2, CloudOff, Link2, Truck, X } from "lucide-react";
 import CodeSheet from "@/components/repartidor/CodeSheet";
+import CollectSheet from "@/components/repartidor/CollectSheet";
 import FailedSheet from "@/components/repartidor/FailedSheet";
 import OrderCard from "@/components/repartidor/OrderCard";
 import OrderDetail from "@/components/repartidor/OrderDetail";
@@ -28,6 +29,7 @@ function Unavailable({ message }: { message: string }) {
 // Consulta cada 20 s; si la tienda anula el link o vence, la siguiente consulta trae active:false.
 // Parte 2: detalle del pedido, «No pude entregar» y uso sin señal (última lista guardada + cola de acciones).
 // Parte 3: confirmar con el código del cliente (solo con señal) o con la liberación de la tienda.
+// Parte 4: cobrar en efectivo o con voucher (foto) antes del código; sin señal el cobro queda en cola.
 export default function RepartidorPage() {
   const params = useParams();
   const token = typeof params.token === "string" ? params.token : "";
@@ -37,6 +39,7 @@ export default function RepartidorPage() {
   const [failingId, setFailingId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [codingId, setCodingId] = useState<string | null>(null);
+  const [collecting, setCollecting] = useState<{ orderId: string; kind: "VOUCHER" | "CASH" } | null>(null);
   const [confirmed, setConfirmed] = useState<{ orderNumber: string; customerName: string } | null>(null);
 
   if (loading) {
@@ -59,6 +62,7 @@ export default function RepartidorPage() {
   const openOrder = data.orders.find((order) => order.orderId === openId) ?? null;
   const failingOrder = data.orders.find((order) => order.orderId === failingId) ?? null;
   const codingOrder = data.orders.find((order) => order.orderId === codingId) ?? null;
+  const collectingOrder = collecting ? (data.orders.find((order) => order.orderId === collecting.orderId) ?? null) : null;
 
   const banners = (
     <>
@@ -128,6 +132,24 @@ export default function RepartidorPage() {
     />
   );
 
+  const collectSheet = collecting && collectingOrder && (
+    <CollectSheet
+      order={collectingOrder}
+      kind={collecting.kind}
+      onClose={() => setCollecting(null)}
+      onSubmit={(input) => portal.collect(collectingOrder, input)}
+      onDone={(result) => {
+        setCollecting(null);
+        const what = collecting.kind === "CASH" ? "Efectivo registrado" : "Voucher enviado";
+        setNotice(
+          result.kind === "queued"
+            ? `Sin señal: el cobro de ${collectingOrder.orderNumber} quedó guardado y se enviará al volver la conexión.`
+            : `${what} · por validar. Ya puedes pedir el código al cliente.`,
+        );
+      }}
+    />
+  );
+
   // Parte 3: pantalla de éxito al confirmar una entrega; «Siguiente entrega» vuelve a la lista.
   const confirmedOverlay = confirmed && (
     <div
@@ -170,6 +192,9 @@ export default function RepartidorPage() {
         <OrderDetail
           order={openOrder}
           showCollectAmount={data.config.showCollectAmount}
+          allowVoucher={data.config.allowVoucher}
+          allowCash={data.config.allowCash}
+          onCollect={(kind) => setCollecting({ orderId: openOrder.orderId, kind })}
           onBack={() => setOpenId(null)}
           onFailed={() => setFailingId(openOrder.orderId)}
           onEnterCode={() => setCodingId(openOrder.orderId)}
@@ -186,6 +211,7 @@ export default function RepartidorPage() {
         />
         {sheet}
         {codeSheet}
+        {collectSheet}
         {confirmedOverlay}
       </>
     );

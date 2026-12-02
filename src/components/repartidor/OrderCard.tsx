@@ -31,6 +31,9 @@ export default function OrderCard({ order, showCollectAmount, onOpen }: OrderCar
           <span className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${chip.className}`}>{chip.label}</span>
           {delivered && <span className="rounded-full bg-green-100 px-2.5 py-1 text-[11px] font-semibold text-green-800">Entregado</span>}
           {failed && <span className="rounded-full bg-red-100 px-2.5 py-1 text-[11px] font-semibold text-red-700">No entregado</span>}
+          {!delivered && order.needsCollection === false && (order.driverPayments ?? []).some((payment) => payment.status === "PENDING") && (
+            <span className="rounded-full bg-[#C0DDDE] px-2.5 py-1 text-[11px] font-semibold text-[#027778]">Cobro por validar</span>
+          )}
           {order.pendingSync && (
             <span className="flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-1 text-[11px] font-semibold text-amber-800">
               <CloudOff className="h-3 w-3" /> Por enviar

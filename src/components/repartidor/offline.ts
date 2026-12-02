@@ -1,4 +1,4 @@
-import type { RepartidorFailureReason, RepartidorLink, RepartidorOrder } from "./types";
+import type { RepartidorFailureReason, RepartidorLink, RepartidorOrder, RepartidorVoucherMethod } from "./types";
 
 // Portal del repartidor sin señal (parte 2). La última lista buena queda en localStorage para mostrarla con
 // «Sin conexión · datos de las HH:MM». Las acciones que no se pudieron enviar quedan en cola con su
@@ -28,7 +28,22 @@ export interface QueuedFailed {
   createdAt: string;
 }
 
-export type QueuedAction = QueuedFailed;
+/** Parte 4: cobro registrado sin señal (diseño, sección 10: «tomar foto del voucher y validar luego»). */
+export interface QueuedCollect {
+  type: "VOUCHER" | "CASH";
+  key: string;
+  orderId: string;
+  orderNumber: string;
+  /** Solo en VOUCHER. */
+  method: RepartidorVoucherMethod | null;
+  /** null: el servidor toma el saldo sin cubrir. */
+  amount: number | null;
+  /** Foto del voucher, como data URL. Sin ella el servidor rechaza el voucher y se avisa. */
+  photo: string | null;
+  createdAt: string;
+}
+
+export type QueuedAction = QueuedFailed | QueuedCollect;
 
 const cacheKey = (token: string) => `powip-rep:${token}:link`;
 const queueKey = (token: string) => `powip-rep:${token}:queue`;
@@ -88,8 +103,22 @@ export function saveQueue(store: KeyValueStore, token: string, queue: QueuedActi
 export function applyQueue(orders: RepartidorOrder[], queue: QueuedAction[]): RepartidorOrder[] {
   if (queue.length === 0) return orders;
   return orders.map((order) => {
-    const last = [...queue].reverse().find((action) => action.orderId === order.orderId);
-    if (!last || order.status === "DELIVERED") return order;
-    return { ...order, status: "FAILED", failureReason: last.reason, failureNote: last.note, pendingSync: true };
+    const mine = queue.filter((action) => action.orderId === order.orderId);
+    if (mine.length === 0) return order;
+    let next: RepartidorOrder = { ...order, driverPayments: [...(order.driverPayments ?? [])] };
+    for (const action of mine) {
+      if (action.type === "FAILED") {
+        // Un entregado no cambia por un «No pude entregar» guardado antes.
+        if (next.status !== "DELIVERED")
+          next = { ...next, status: "FAILED", failureReason: action.reason, failureNote: action.note, pendingSync: true };
+        continue;
+      }
+      const amount = action.amount ?? next.uncoveredAmount;
+      next.driverPayments.push({ kind: action.type, method: action.method ?? "EFECTIVO", amount, status: "QUEUED" });
+      const left = next.uncoveredAmount === null || amount === null ? null : Math.max(0, Math.round((next.uncoveredAmount - amount) * 100) / 100);
+      // Sin el monto (la tienda lo oculta) se asume el saldo completo, igual que el servidor.
+      next = { ...next, uncoveredAmount: left, needsCollection: left === null ? false : left > 0, pendingSync: true };
+    }
+    return next;
   });
 }

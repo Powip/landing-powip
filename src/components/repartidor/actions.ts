@@ -23,15 +23,25 @@ export function dataUrlToBlob(dataUrl: string): Blob {
   return new Blob([array], { type: mime });
 }
 
+const ACTION_PATH: Record<QueuedAction["type"], string> = { FAILED: "failed", VOUCHER: "voucher", CASH: "cash" };
+
 export function actionUrl(apiBase: string, token: string, action: QueuedAction): string {
-  return `${apiBase}/rep/${encodeURIComponent(token)}/orders/${encodeURIComponent(action.orderId)}/failed`;
+  return `${apiBase}/rep/${encodeURIComponent(token)}/orders/${encodeURIComponent(action.orderId)}/${ACTION_PATH[action.type]}`;
 }
 
-export function actionBody(action: QueuedAction): FormData {
+/** FAILED y VOUCHER van en multipart (pueden llevar foto); CASH va en JSON. */
+export function actionBody(action: QueuedAction): FormData | string {
+  if (action.type === "CASH") return JSON.stringify(action.amount === null ? {} : { amount: action.amount });
   const form = new FormData();
-  form.append("reason", action.reason);
-  if (action.note) form.append("note", action.note);
-  if (action.photo) form.append("photo", dataUrlToBlob(action.photo), "foto.jpg");
+  if (action.type === "FAILED") {
+    form.append("reason", action.reason);
+    if (action.note) form.append("note", action.note);
+    if (action.photo) form.append("photo", dataUrlToBlob(action.photo), "foto.jpg");
+    return form;
+  }
+  form.append("method", action.method ?? "YAPE");
+  if (action.amount !== null) form.append("amount", String(action.amount));
+  if (action.photo) form.append("file", dataUrlToBlob(action.photo), "voucher.jpg");
   return form;
 }
 
@@ -45,7 +55,7 @@ export async function sendAction(
   try {
     response = await fetchImpl(actionUrl(apiBase, token, action), {
       method: "POST",
-      headers: { "Idempotency-Key": action.key },
+      headers: { "Idempotency-Key": action.key, ...(action.type === "CASH" ? { "Content-Type": "application/json" } : {}) },
       body: actionBody(action),
       cache: "no-store",
     });
