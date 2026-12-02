@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { KeyRound, Loader2, X } from "lucide-react";
+import DeliveryPhotoField from "./DeliveryPhotoField";
 import type { RepartidorDelivered, RepartidorOrder } from "./types";
 import type { CodeResult } from "./useRepPortal";
 
@@ -10,7 +11,7 @@ const LENGTH = 4;
 interface CodeSheetProps {
   order: RepartidorOrder;
   onClose: () => void;
-  onSubmit: (codigo: string) => Promise<CodeResult<RepartidorDelivered>>;
+  onSubmit: (codigo: string, photo: Blob) => Promise<CodeResult<RepartidorDelivered>>;
   onDelivered: (result: RepartidorDelivered) => void;
 }
 
@@ -26,18 +27,20 @@ export default function CodeSheet({ order, onClose, onSubmit, onDelivered }: Cod
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [locked, setLocked] = useState(false);
+  const [photo, setPhoto] = useState<Blob | null>(null);
   const inputs = useRef<Array<HTMLInputElement | null>>([]);
   const code = digits.join("");
 
+  // Los dígitos se habilitan al tener la foto de la entrega (obligatoria): el foco pasa a la primera casilla.
   useEffect(() => {
-    inputs.current[0]?.focus();
-  }, []);
+    if (photo) inputs.current[0]?.focus();
+  }, [photo]);
 
   const submit = async (value: string) => {
-    if (saving || value.length !== LENGTH) return;
+    if (saving || value.length !== LENGTH || !photo) return;
     setSaving(true);
     setError(null);
-    const result = await onSubmit(value);
+    const result = await onSubmit(value, photo);
     setSaving(false);
     if (result.ok) {
       onDelivered(result.data);
@@ -83,8 +86,10 @@ export default function CodeSheet({ order, onClose, onSubmit, onDelivered }: Cod
 
         <div className="mb-4 flex items-start gap-2 rounded-lg bg-[#C0DDDE] px-3 py-2 text-xs font-medium text-[#027778]">
           <KeyRound className="mt-0.5 h-4 w-4 shrink-0" />
-          <span>Pide al cliente su código de 4 dígitos cuando ya tenga el pedido en sus manos.</span>
+          <span>Toma la foto de la entrega y pide al cliente su código de 4 dígitos cuando ya tenga el pedido en sus manos.</span>
         </div>
+
+        <DeliveryPhotoField photo={photo} onChange={setPhoto} disabled={saving} />
 
         <div className="mb-4 flex justify-center gap-3" data-testid="code-inputs">
           {digits.map((digit, index) => (
@@ -100,7 +105,7 @@ export default function CodeSheet({ order, onClose, onSubmit, onDelivered }: Cod
               autoComplete={index === 0 ? "one-time-code" : "off"}
               maxLength={LENGTH}
               value={digit}
-              disabled={saving || locked}
+              disabled={saving || locked || !photo}
               aria-label={`Dígito ${index + 1} de ${LENGTH}`}
               onChange={(event) => fill(index, event.target.value)}
               onKeyDown={(event) => {
@@ -123,7 +128,7 @@ export default function CodeSheet({ order, onClose, onSubmit, onDelivered }: Cod
         <button
           type="button"
           onClick={() => void submit(code)}
-          disabled={saving || locked || code.length !== LENGTH}
+          disabled={saving || locked || !photo || code.length !== LENGTH}
           className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#4C2FB5] px-4 py-3 text-sm font-semibold text-white disabled:opacity-40"
         >
           {saving && <Loader2 className="h-4 w-4 animate-spin" />}

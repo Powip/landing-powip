@@ -22,8 +22,8 @@ interface OrderDetailProps {
   onEnterCode: () => void;
   /** El cliente no tiene su código: pedir a la tienda que libere la entrega. */
   onRequestRelease: () => Promise<Outcome>;
-  /** La tienda ya liberó: marcar entregado sin código. */
-  onDeliverReleased: () => Promise<Outcome>;
+  /** La tienda ya liberó: abre la hoja de foto para entregar sin código. */
+  onDeliverReleased: () => void;
 }
 
 const MAX_ATTEMPTS = 5;
@@ -175,11 +175,11 @@ export default function OrderDetail({
               </Box>
               <button
                 type="button"
-                onClick={() => void run("deliver", onDeliverReleased)}
+                onClick={onDeliverReleased}
                 disabled={busy !== null}
                 className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#4C2FB5] px-4 py-3 text-sm font-semibold text-white disabled:opacity-40"
               >
-                {busy === "deliver" ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
+                <CheckCircle2 className="h-4 w-4" />
                 Entregar (liberado por la tienda)
               </button>
             </>

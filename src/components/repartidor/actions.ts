@@ -124,6 +124,30 @@ export async function postJson<T>(
   } catch {
     return { ok: false, status: 0, message: NEED_SIGNAL };
   }
+  return readOutcome<T>(response);
+}
+
+/** Entrega con foto obligatoria (código o liberada): multipart con `photo` y los campos de texto. Solo con señal. */
+export async function postForm<T>(
+  fetchImpl: FetchLike,
+  url: string,
+  key: string,
+  fields: Record<string, string>,
+  photo: Blob,
+): Promise<PostOutcome<T>> {
+  const form = new FormData();
+  for (const [name, value] of Object.entries(fields)) form.append(name, value);
+  form.append("photo", photo, "entrega.jpg");
+  let response: Response;
+  try {
+    response = await fetchImpl(url, { method: "POST", headers: { "Idempotency-Key": key }, body: form, cache: "no-store" });
+  } catch {
+    return { ok: false, status: 0, message: NEED_SIGNAL };
+  }
+  return readOutcome<T>(response);
+}
+
+async function readOutcome<T>(response: Response): Promise<PostOutcome<T>> {
   let parsed: unknown = null;
   try {
     parsed = await response.json();

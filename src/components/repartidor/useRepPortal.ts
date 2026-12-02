@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { blobToDataUrl, closeDayBody, closeDayUrl, type CodeAction, codeActionUrl, NEED_SIGNAL, postJson, sendAction } from "./actions";
+import { blobToDataUrl, closeDayBody, closeDayUrl, type CodeAction, codeActionUrl, NEED_SIGNAL, postForm, postJson, sendAction } from "./actions";
 import {
   applyQueue,
   forgetLink,
@@ -54,11 +54,11 @@ export interface RepPortalState {
     order: OrderRef,
     input: { kind: RepartidorCollectKind; method: RepartidorVoucherMethod | null; amount: number | null; photo: Blob | null },
   ) => Promise<ActionResult>;
-  validateCode: (order: OrderRef, codigo: string) => Promise<CodeResult<RepartidorDelivered>>;
+  validateCode: (order: OrderRef, codigo: string, photo: Blob) => Promise<CodeResult<RepartidorDelivered>>;
   /** Pide a la tienda que libere la entrega (el cliente no tiene su código). */
   requestRelease: (order: OrderRef) => Promise<CodeResult<{ orderId: string; releaseStatus: "REQUESTED" }>>;
   /** Marca entregado un pedido que la tienda liberó. */
-  deliverReleased: (order: OrderRef) => Promise<CodeResult<RepartidorDelivered>>;
+  deliverReleased: (order: OrderRef, photo: Blob) => Promise<CodeResult<RepartidorDelivered>>;
   /**
    * Parte 5: cierra el día. Solo con señal. Usa la misma Idempotency-Key hasta que el cierre pasa: un reintento tras
    * un corte recibe la primera respuesta sin cerrar dos veces (el servidor no guarda los rechazos de validación).
@@ -264,17 +264,33 @@ export function useRepPortal(token: string, apiBase: string | undefined): RepPor
     [apiBase, load, token],
   );
 
+  // Entregas: llevan la foto obligatoria, así que van en multipart (el servidor la exige antes de contar el código).
+  const deliveryAction = useCallback(
+    async (action: "validar" | "deliver-released", order: OrderRef, fields: Record<string, string>, photo: Blob): Promise<CodeResult<RepartidorDelivered>> => {
+      if (!apiBase) return { ok: false, status: 0, message: "Portal sin configurar." };
+      if (typeof navigator !== "undefined" && navigator.onLine === false) {
+        setOffline(true);
+        return { ok: false, status: 0, message: NEED_SIGNAL };
+      }
+      const outcome = await postForm<RepartidorDelivered>(fetch, codeActionUrl(apiBase, token, action, order.orderId), newIdempotencyKey(), fields, photo);
+      if (!outcome.ok && outcome.status === 0) setOffline(true);
+      if (outcome.ok || outcome.status !== 0) await load();
+      return outcome;
+    },
+    [apiBase, load, token],
+  );
+
   const validateCode = useCallback<RepPortalState["validateCode"]>(
-    (order, codigo) => codeAction("validar", order, { orderId: order.orderId, codigo }),
-    [codeAction],
+    (order, codigo, photo) => deliveryAction("validar", order, { orderId: order.orderId, codigo }, photo),
+    [deliveryAction],
   );
   const requestRelease = useCallback<RepPortalState["requestRelease"]>(
     (order) => codeAction("release-request", order, null),
     [codeAction],
   );
   const deliverReleased = useCallback<RepPortalState["deliverReleased"]>(
-    (order) => codeAction("deliver-released", order, null),
-    [codeAction],
+    (order, photo) => deliveryAction("deliver-released", order, {}, photo),
+    [deliveryAction],
   );
 
   const closeKey = useRef<string | null>(null);

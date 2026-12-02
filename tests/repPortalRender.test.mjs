@@ -34,7 +34,9 @@ const offline = load("../src/components/repartidor/offline.ts", {});
 const actions = load("../src/components/repartidor/actions.ts", {}, { FormData, Blob, atob });
 const orderDetail = load("../src/components/repartidor/OrderDetail.tsx", { "./OrderCard": orderCard, "./format": format });
 const failedSheet = load("../src/components/repartidor/FailedSheet.tsx", { "./actions": actions, "./format": format });
-const codeSheet = load("../src/components/repartidor/CodeSheet.tsx", {});
+const deliveryPhotoField = load("../src/components/repartidor/DeliveryPhotoField.tsx", { "./actions": actions });
+const codeSheet = load("../src/components/repartidor/CodeSheet.tsx", { "./DeliveryPhotoField": deliveryPhotoField });
+const releasedSheet = load("../src/components/repartidor/ReleasedSheet.tsx", { "./DeliveryPhotoField": deliveryPhotoField });
 const collectSheet = load("../src/components/repartidor/CollectSheet.tsx", { "./actions": actions, "./format": format });
 const closeDaySheet = load("../src/components/repartidor/CloseDaySheet.tsx", { "./format": format });
 let resource;
@@ -45,6 +47,7 @@ const page = load("../src/app/rep/[token]/page.tsx", {
   "@/components/repartidor/OrderDetail": orderDetail,
   "@/components/repartidor/FailedSheet": failedSheet,
   "@/components/repartidor/CodeSheet": codeSheet,
+  "@/components/repartidor/ReleasedSheet": releasedSheet,
   "@/components/repartidor/CollectSheet": collectSheet,
   "@/components/repartidor/CloseDaySheet": closeDaySheet,
   "@/components/repartidor/format": format,
@@ -232,6 +235,41 @@ test("hoja del código: 4 casillas numéricas y botón «Confirmar entrega»", (
   assert.match(html, /ORD-000005 · Cliente Prueba/);
   assert.match(html, /Confirmar entrega/);
   assert.equal(codeSheet.onlyDigits("7 2-8 4 9"), "7284");
+});
+
+test("foto de entrega obligatoria: el código y el botón quedan bloqueados hasta tomarla", () => {
+  const html = renderToStaticMarkup(React.createElement(codeSheet.default, {
+    order: order(), onClose: () => {}, onSubmit: async () => ({ ok: true }), onDelivered: () => {},
+  }));
+  assert.match(html, /Foto de la entrega \(obligatoria\)/);
+  assert.match(html, /Tomar foto de la entrega/);
+  assert.equal(html.match(/<input[^>]*type="text"[^>]*disabled/g)?.length, 4);
+  assert.match(html, /<button[^>]*disabled[^>]*>Confirmar entrega|<button[^>]*disabled=""[^>]*>[^<]*Confirmar entrega/);
+  const released = renderToStaticMarkup(React.createElement(releasedSheet.default, {
+    order: order(), onClose: () => {}, onSubmit: async () => ({ ok: true }), onDelivered: () => {},
+  }));
+  assert.match(released, /Entregar sin código/);
+  assert.match(released, /Foto de la entrega \(obligatoria\)/);
+  assert.match(released, /disabled/);
+});
+
+test("postForm: multipart con foto, campos e Idempotency-Key; sin señal avisa", async () => {
+  let call;
+  const photo = new Blob(["x"], { type: "image/jpeg" });
+  const ok = await actions.postForm(async (url, init) => {
+    call = { url, init };
+    return new Response(JSON.stringify({ status: "DELIVERED" }), { status: 200 });
+  }, "http://api/rep/TOK/validar", "key-9", { orderId: "o-1", codigo: "0427" }, photo);
+  assert.equal(ok.ok, true);
+  assert.equal(call.init.headers["Idempotency-Key"], "key-9");
+  assert.equal(call.init.headers["Content-Type"], undefined);
+  assert.equal(call.init.body.get("codigo"), "0427");
+  assert.equal(call.init.body.get("orderId"), "o-1");
+  assert.ok(call.init.body.get("photo"));
+  const noSignal = await actions.postForm(async () => { throw new TypeError("Failed to fetch"); }, "u", "k", {}, photo);
+  assert.equal(noSignal.status, 0);
+  const noPhoto = await actions.postForm(async () => new Response(JSON.stringify({ message: "Toma la foto de la entrega para confirmarla." }), { status: 400 }), "u", "k", {}, photo);
+  assert.equal(noPhoto.message, "Toma la foto de la entrega para confirmarla.");
 });
 
 test("acciones del código: JSON con Idempotency-Key, URLs y mensajes del servidor", async () => {

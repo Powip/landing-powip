@@ -5,6 +5,7 @@ import { useParams } from "next/navigation";
 import { AlertCircle, ArrowRight, CheckCircle2, CloudOff, Flag, Link2, Truck, X } from "lucide-react";
 import CloseDaySheet from "@/components/repartidor/CloseDaySheet";
 import CodeSheet from "@/components/repartidor/CodeSheet";
+import ReleasedSheet from "@/components/repartidor/ReleasedSheet";
 import CollectSheet from "@/components/repartidor/CollectSheet";
 import FailedSheet from "@/components/repartidor/FailedSheet";
 import OrderCard from "@/components/repartidor/OrderCard";
@@ -85,6 +86,7 @@ export default function RepartidorPage() {
   const [failingId, setFailingId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [codingId, setCodingId] = useState<string | null>(null);
+  const [releasingId, setReleasingId] = useState<string | null>(null);
   const [collecting, setCollecting] = useState<{ orderId: string; kind: "VOUCHER" | "CASH" } | null>(null);
   const [confirmed, setConfirmed] = useState<{ orderNumber: string; customerName: string } | null>(null);
   const [closingDay, setClosingDay] = useState(false);
@@ -110,6 +112,7 @@ export default function RepartidorPage() {
   const openOrder = data.orders.find((order) => order.orderId === openId) ?? null;
   const failingOrder = data.orders.find((order) => order.orderId === failingId) ?? null;
   const codingOrder = data.orders.find((order) => order.orderId === codingId) ?? null;
+  const releasingOrder = data.orders.find((order) => order.orderId === releasingId) ?? null;
   const collectingOrder = collecting ? (data.orders.find((order) => order.orderId === collecting.orderId) ?? null) : null;
 
   const banners = (
@@ -175,8 +178,20 @@ export default function RepartidorPage() {
     <CodeSheet
       order={codingOrder}
       onClose={() => setCodingId(null)}
-      onSubmit={(codigo) => portal.validateCode(codingOrder, codigo)}
+      onSubmit={(codigo, photo) => portal.validateCode(codingOrder, codigo, photo)}
       onDelivered={() => showConfirmed(codingOrder)}
+    />
+  );
+
+  const releasedSheet = releasingOrder && (
+    <ReleasedSheet
+      order={releasingOrder}
+      onClose={() => setReleasingId(null)}
+      onSubmit={(photo) => portal.deliverReleased(releasingOrder, photo)}
+      onDelivered={() => {
+        setReleasingId(null);
+        showConfirmed(releasingOrder);
+      }}
     />
   );
 
@@ -251,14 +266,11 @@ export default function RepartidorPage() {
             if (result.ok) setNotice(`Avisamos a la tienda. Cuando libere ${openOrder.orderNumber}, podrás entregarlo sin código.`);
             return toOutcome(result);
           }}
-          onDeliverReleased={async () => {
-            const result = await portal.deliverReleased(openOrder);
-            if (result.ok) showConfirmed(openOrder);
-            return toOutcome(result);
-          }}
+          onDeliverReleased={() => setReleasingId(openOrder.orderId)}
         />
         {sheet}
         {codeSheet}
+        {releasedSheet}
         {collectSheet}
         {confirmedOverlay}
       </>
