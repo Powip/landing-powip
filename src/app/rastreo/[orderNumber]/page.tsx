@@ -395,6 +395,9 @@ export default function RastreoPage() {
                       >
                         {item.label}
                       </p>
+                      {item.detail && (
+                        <p className="text-sm text-white/60">{item.detail}</p>
+                      )}
                     </div>
                   </div>
                 ))}

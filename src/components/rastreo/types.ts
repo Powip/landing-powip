@@ -9,6 +9,8 @@ export interface TrackingItem {
 export interface TrackingTimeline {
   step: string;
   label: string;
+  /** Dato extra del paso (p. ej. agencia de destino en «En destino»). */
+  detail?: string | null;
   completed: boolean;
   current: boolean;
 }
