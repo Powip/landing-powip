@@ -4,7 +4,6 @@ import type {
   TrackingData,
   UpsellOffer,
 } from "@/components/rastreo/types";
-import type { RepartidorGuia } from "@/components/repartidor/types";
 
 // Datos de ejemplo SOLO para previsualizar localmente la UI de
 // /rastreo/:orderNumber sin backend real. El estado a mostrar se decide
@@ -158,60 +157,6 @@ export const MOCK_RECOMPRA_PRODUCTS: RecompraProduct[] = [
   { id: "centella", name: "Crema Hidratante Centella", description: "50 ml", price: 71.8, badge: "-15%" },
   { id: "aclari", name: "Crema Despigmentante ACLARI", description: "Uso nocturno", price: 72.25, badge: "Envío gratis" },
 ];
-
-// Portal del repartidor — 3 pedidos con los 3 casos relevantes: pagado sin
-// entregar, ya entregado, y con saldo pendiente (tarjeta bloqueada). El
-// token no se usa para variar los datos (a diferencia de /tracking, donde
-// el sufijo del orderNumber sí decide el estado) — alcanza con un solo
-// escenario fijo para ver la pantalla completa.
-export function buildMockRepartidorGuia(): RepartidorGuia {
-  return {
-    guiaCodigo: "GE-202609-01647",
-    businessName: "Jook Business",
-    active: true,
-    orders: [
-      {
-        orderId: "ord-1",
-        orderNumber: "ORD-012247",
-        itemsSummary: "Pantalón Pilar Talla M x1",
-        customerName: "Joel García",
-        dniMasked: "••••3916",
-        phone: "987567890",
-        address: "Av. Salaverry 432, Arequipa",
-        note: "Bolsa de regalo por favor",
-        mapsUrl: "https://maps.google.com/?q=Av.+Salaverry+432,+Arequipa",
-        paid: true,
-        delivered: false,
-      },
-      {
-        orderId: "ord-2",
-        orderNumber: "ORD-012244",
-        itemsSummary: "Crema Centella x1",
-        customerName: "María Quispe",
-        dniMasked: "••••8901",
-        phone: "956789012",
-        address: "Jr. Lima 234, Arequipa",
-        note: null,
-        mapsUrl: "https://maps.google.com/?q=Jr.+Lima+234,+Arequipa",
-        paid: true,
-        delivered: true,
-      },
-      {
-        orderId: "ord-3",
-        orderNumber: "ORD-012241",
-        itemsSummary: "ACLARI x2",
-        customerName: "Carlos Ramos",
-        dniMasked: "••••2345",
-        phone: "934567890",
-        address: "Calle Mercaderes 567",
-        note: "Entregar al portero si no hay nadie",
-        mapsUrl: "https://maps.google.com/?q=Calle+Mercaderes+567",
-        paid: false,
-        delivered: false,
-      },
-    ],
-  };
-}
 
 // Sufijo de estado fuera (ej. "DEMO-deuda" -> "DEMO"), para simular a qué
 // nueva URL "redirige" Mercado Pago tras un pago en el mock.

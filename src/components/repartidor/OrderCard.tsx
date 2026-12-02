@@ -1,150 +1,110 @@
-"use client";
-
-import { useState } from "react";
-import { Lock, MapPin, MessageCircle } from "lucide-react";
+import { MapPin, MessageCircle, Phone } from "lucide-react";
+import { money, PAYMENT_CHIP, whatsappHref } from "./format";
 import type { RepartidorOrder } from "./types";
 
 interface OrderCardProps {
-  token: string;
   order: RepartidorOrder;
-  onValidated: () => void;
+  showCollectAmount: boolean;
 }
 
-// Endpoint asumido: POST /rep/:token/validar { orderId, codigo }. No
-// confirmado con backend. Ver docs/hito1-backend-requirements.md.
-export default function OrderCard({ token, order, onValidated }: OrderCardProps) {
-  const [expanded, setExpanded] = useState(false);
-  const [code, setCode] = useState("");
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const waUrl = `https://wa.me/${order.phone.replace(/\D/g, "")}`;
-
-  const handleValidate = async () => {
-    if (code.length !== 4) return;
-    setError(null);
-    setSubmitting(true);
-    try {
-      const res = await fetch(
-        `${process.env.NEXT_PUBLIC_API_VENTAS}/rep/${token}/validar`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ orderId: order.orderId, codigo: code }),
-        },
-      );
-      if (!res.ok) {
-        setError("Código incorrecto o vencido.");
-        return;
-      }
-      setCode("");
-      setExpanded(false);
-      onValidated();
-    } catch {
-      setError("Error de conexión al validar el código.");
-    } finally {
-      setSubmitting(false);
-    }
-  };
+// Parte 1: solo lectura. Confirmar entrega, códigos y voucher llegan en las partes 2-5.
+export default function OrderCard({ order, showCollectAmount }: OrderCardProps) {
+  const chip = PAYMENT_CHIP[order.paymentType];
+  const delivered = order.status === "DELIVERED";
+  const failed = order.status === "FAILED";
+  const collect = showCollectAmount && order.paymentType !== "PREPAID" ? order.amountToCollect : null;
 
   return (
-    <div className="bg-white rounded-2xl p-4 shadow-sm space-y-3">
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <p className="font-bold text-gray-900">{order.orderNumber}</p>
-          <p className="text-gray-500 text-sm">{order.itemsSummary}</p>
+    <article
+      data-testid="rep-order"
+      className={`rounded-xl border border-gray-200 bg-white p-4 shadow-sm ${delivered ? "opacity-60" : ""}`}
+    >
+      <div className="mb-3 flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="font-heading text-base font-bold text-[#1F2937]">{order.orderNumber}</p>
+          {order.itemsSummary && <p className="mt-0.5 text-xs text-[#6B7280]">{order.itemsSummary}</p>}
         </div>
-        <span
-          className={`text-[10px] font-bold px-2.5 py-1 rounded-full whitespace-nowrap ${
-            order.paid ? "bg-sky-100 text-sky-700" : "bg-amber-100 text-amber-700"
-          }`}
-        >
-          {order.paid ? "✓ Prepago" : "⏳ Saldo pendiente"}
-        </span>
+        <div className="flex shrink-0 flex-col items-end gap-1">
+          <span className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${chip.className}`}>{chip.label}</span>
+          {delivered && <span className="rounded-full bg-green-100 px-2.5 py-1 text-[11px] font-semibold text-green-800">Entregado</span>}
+          {failed && <span className="rounded-full bg-red-100 px-2.5 py-1 text-[11px] font-semibold text-red-700">No entregado</span>}
+        </div>
       </div>
 
-      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
-        <dt className="text-gray-400">Cliente</dt>
-        <dd className="font-medium text-gray-900">{order.customerName}</dd>
-        <dt className="text-gray-400">DNI</dt>
-        <dd className="text-gray-900">{order.dniMasked}</dd>
-        <dt className="text-gray-400">Teléfono</dt>
-        <dd className="text-gray-900">{order.phone}</dd>
-        <dt className="text-gray-400">Dirección</dt>
-        <dd className="text-gray-900">{order.address}</dd>
+      <dl className="grid grid-cols-[88px_1fr] gap-x-2 gap-y-1.5 text-[13px]">
+        <dt className="font-medium text-[#6B7280]">Cliente</dt>
+        <dd className="font-semibold text-[#1F2937]">{order.customerName}</dd>
+        {order.dniMasked && (
+          <>
+            <dt className="font-medium text-[#6B7280]">DNI</dt>
+            <dd className="font-semibold text-[#1F2937]">{order.dniMasked}</dd>
+          </>
+        )}
+        {order.phone && (
+          <>
+            <dt className="font-medium text-[#6B7280]">Teléfono</dt>
+            <dd className="font-semibold text-[#1F2937]">{order.phone}</dd>
+          </>
+        )}
+        <dt className="font-medium text-[#6B7280]">Dirección</dt>
+        <dd className="font-semibold text-[#1F2937]">{order.address}</dd>
         {order.note && (
           <>
-            <dt className="text-gray-400">Nota</dt>
-            <dd className="text-amber-700">{order.note}</dd>
+            <dt className="font-medium text-[#6B7280]">Comentario</dt>
+            <dd className="font-semibold text-amber-700">{order.note}</dd>
           </>
         )}
       </dl>
 
-      {order.mapsUrl && (
-        <a
-          href={order.mapsUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="inline-flex items-center gap-1.5 text-blue-600 bg-blue-50 border border-blue-100 rounded-lg px-3 py-1.5 text-xs font-bold"
-        >
-          <MapPin className="h-3.5 w-3.5" /> Ver en Google Maps
-        </a>
-      )}
-
-      {order.delivered ? (
-        <div className="text-center text-sm font-semibold text-green-700 bg-green-50 rounded-xl py-2.5">
-          ✓ Entregado
-        </div>
-      ) : (
-        <div className="flex gap-2">
-          <button
-            onClick={() => setExpanded((v) => !v)}
-            disabled={!order.paid}
-            className="flex-1 bg-teal-600 disabled:bg-gray-200 disabled:text-gray-400 text-white font-bold text-sm py-2.5 rounded-xl transition-colors"
-          >
-            Confirmar entrega
-          </button>
-          <a
-            href={waUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="w-11 flex items-center justify-center border border-gray-200 rounded-xl text-green-600"
-            aria-label="WhatsApp"
-          >
-            <MessageCircle className="h-5 w-5" />
-          </a>
-        </div>
-      )}
-
-      {!order.paid && !order.delivered && (
-        <p className="flex items-start gap-1.5 text-xs text-amber-700">
-          <Lock className="h-3.5 w-3.5 mt-0.5 shrink-0" />
-          El cliente aún no paga su saldo. No cobres efectivo — cuando pague, esta
-          tarjeta se habilita sola.
+      {collect !== null && (
+        <p className="pt-3 font-heading text-lg font-bold text-[#1F2937]">
+          Cobrar {money(collect)}
         </p>
       )}
+      {showCollectAmount && order.paymentType === "COD_ADVANCE" && order.advancePaid !== null && (
+        <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800">
+          Adelanto {money(order.advancePaid)} ya pagado
+          {collect !== null ? ` · Cobra el saldo de ${money(collect)} en efectivo` : ""}
+        </p>
+      )}
+      {order.paymentType === "PREPAID" && !delivered && (
+        <p className="mt-3 text-xs font-medium text-[#027778]">Pedido ya pagado. No cobres nada al cliente.</p>
+      )}
 
-      {expanded && order.paid && !order.delivered && (
-        <div className="bg-gray-50 rounded-xl p-3 space-y-2">
-          <p className="text-xs text-gray-500">Código de entrega del cliente (4 dígitos)</p>
-          <input
-            value={code}
-            onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 4))}
-            inputMode="numeric"
-            maxLength={4}
-            className="w-full text-center tracking-[0.5em] font-bold text-lg border border-gray-200 rounded-lg py-2"
-            placeholder="····"
-          />
-          {error && <p className="text-red-600 text-xs">{error}</p>}
-          <button
-            onClick={handleValidate}
-            disabled={code.length !== 4 || submitting}
-            className="w-full bg-gray-900 disabled:opacity-40 text-white font-bold text-sm py-2.5 rounded-xl"
-          >
-            {submitting ? "Validando..." : "Validar código"}
-          </button>
+      {!delivered && (order.phone || order.mapsUrl) && (
+        <div className="mt-3 flex gap-2">
+          {order.mapsUrl && (
+            <a
+              href={order.mapsUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#C0DDDE] px-3 py-2 text-xs font-semibold text-[#156588]"
+            >
+              <MapPin className="h-4 w-4" /> Ver mapa
+            </a>
+          )}
+          {order.phone && (
+            <>
+              <a
+                href={`tel:${order.phone.replace(/[^\d+]/g, "")}`}
+                className="flex items-center justify-center gap-1.5 rounded-lg border border-[#4C2FB5] bg-white px-3 py-2 text-xs font-semibold text-[#4C2FB5]"
+                aria-label={`Llamar a ${order.customerName}`}
+              >
+                <Phone className="h-4 w-4" />
+              </a>
+              <a
+                href={whatsappHref(order.phone)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center justify-center gap-1.5 rounded-lg border border-[#4C2FB5] bg-white px-3 py-2 text-xs font-semibold text-[#4C2FB5]"
+                aria-label={`WhatsApp a ${order.customerName}`}
+              >
+                <MessageCircle className="h-4 w-4" /> WA
+              </a>
+            </>
+          )}
         </div>
       )}
-    </div>
+    </article>
   );
 }
