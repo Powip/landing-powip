@@ -91,4 +91,30 @@ export interface RepartidorLink {
   };
   totals: { orders: number; delivered: number };
   orders: RepartidorOrder[];
+  /** Parte 5: cierre del día. Solo llega con el link ya cerrado o vencido; sin datos de clientes. */
+  closing: RepartidorClosing | null;
+}
+
+export type RepartidorClosedBy = "DRIVER" | "USER" | "SYSTEM";
+
+export interface RepartidorClosing {
+  /** DRIVER: lo cerró el repartidor · USER: la tienda · SYSTEM: venció el link. */
+  closedBy: RepartidorClosedBy;
+  closedAt: string;
+  delivered: number;
+  failed: number;
+  /** Pedidos que vuelven sin entregar a la tienda. */
+  pending: number;
+  /** null si la tienda oculta los montos. */
+  cashExpected: number | null;
+  cashDeclared: number | null;
+}
+
+/** Lo que el repartidor manda al cerrar el día. */
+export interface RepartidorCloseInput {
+  /** Efectivo que entrega a la tienda; null si no cobró en efectivo. */
+  cashDeclared: number | null;
+  note: string | null;
+  /** Confirma que los pedidos sin entregar vuelven con él. */
+  confirmPending: boolean;
 }

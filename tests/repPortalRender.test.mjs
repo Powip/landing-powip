@@ -36,6 +36,7 @@ const orderDetail = load("../src/components/repartidor/OrderDetail.tsx", { "./Or
 const failedSheet = load("../src/components/repartidor/FailedSheet.tsx", { "./actions": actions, "./format": format });
 const codeSheet = load("../src/components/repartidor/CodeSheet.tsx", {});
 const collectSheet = load("../src/components/repartidor/CollectSheet.tsx", { "./actions": actions, "./format": format });
+const closeDaySheet = load("../src/components/repartidor/CloseDaySheet.tsx", { "./format": format });
 let resource;
 let hookArgs;
 const page = load("../src/app/rep/[token]/page.tsx", {
@@ -45,6 +46,7 @@ const page = load("../src/app/rep/[token]/page.tsx", {
   "@/components/repartidor/FailedSheet": failedSheet,
   "@/components/repartidor/CodeSheet": codeSheet,
   "@/components/repartidor/CollectSheet": collectSheet,
+  "@/components/repartidor/CloseDaySheet": closeDaySheet,
   "@/components/repartidor/format": format,
   "@/components/repartidor/useRepPortal": {
     NOT_FOUND: "Este link no existe o ya no está disponible.",
@@ -73,7 +75,7 @@ function link(overrides = {}) {
     label: "OLV-02DIC", businessName: "Tienda Prueba", driverName: "Carlos", courierName: "Olva Courier",
     active: true, status: "ACTIVE", expiresAt: new Date(Date.now() + 3600_000).toISOString(), locked: false,
     config: { showCollectAmount: true, allowVoucher: true, allowCash: true, requireDeliveryPhoto: false },
-    totals: { orders: 2, delivered: 1 },
+    totals: { orders: 2, delivered: 1 }, closing: null,
     orders: [order(), order({ orderId: "o-2", orderNumber: "ORD-000006", paymentType: "PREPAID", amountToCollect: null, status: "DELIVERED" })],
     ...overrides,
   };
@@ -431,4 +433,77 @@ test("envío: Idempotency-Key, multipart y clasificación de la respuesta", asyn
     async () => new Response(JSON.stringify({ message: "Bad Request Exception" }), { status: 400 }), "http://api", "TOK", action);
   assert.equal(hidden.kind, "rejected");
   assert.doesNotMatch(hidden.message, /Exception/);
+});
+
+// Parte 5: cierre del día.
+const cashPaid = (amount, status = "PENDING") => ({ kind: "CASH", method: "EFECTIVO", amount, status });
+
+test("parte 5: «Finalizar ruta» aparece tras una entrega y exige señal y cola vacía", () => {
+  assert.match(render(link()), /Finalizar ruta y cerrar el día/);
+  const none = render(link({ orders: [order()] }));
+  assert.doesNotMatch(none, /Finalizar ruta/);
+  const offlineHtml = render(link(), null, { offline: true });
+  assert.match(offlineHtml, /Necesitas señal para cerrar el día/);
+  assert.match(offlineHtml, /disabled=""[^>]*>[^<]*<svg[^>]*lucide-flag/);
+  assert.match(render(link(), null, { pending: 1 }), /Espera a que se envíen tus acciones guardadas/);
+});
+
+test("parte 5: link cerrado muestra «¡Ruta completada!» con cifras y sin clientes", () => {
+  const closing = { closedBy: "DRIVER", closedAt: "2026-12-02T20:00:00Z", delivered: 4, failed: 1, pending: 1, cashExpected: 90.3, cashDeclared: 80 };
+  const html = render(link({ active: false, status: "CLOSED", orders: [], closing }));
+  assert.match(html, /¡Ruta completada!/);
+  assert.match(html, /4 entregas confirmadas hoy/);
+  assert.match(html, /Efectivo entregado/);
+  assert.match(html, /S\/ 80\.00/);
+  assert.match(html, /Tienda Prueba · Powip/);
+  assert.doesNotMatch(html, /Cliente Prueba|Link no disponible/);
+  const byStore = render(link({ active: false, status: "CLOSED", orders: [], closing: { ...closing, closedBy: "USER", delivered: 1, cashDeclared: null } }));
+  assert.match(byStore, /La tienda cerró el día/);
+  assert.match(byStore, /1 entrega confirmada hoy/);
+  assert.doesNotMatch(byStore, /Efectivo entregado/);
+  assert.match(render(link({ active: false, status: "EXPIRED", orders: [], closing: { ...closing, closedBy: "SYSTEM" } })), /El link venció/);
+  // Anulado: sigue «Link no disponible» (no tiene cierre).
+  assert.match(render(link({ active: false, status: "CANCELLED", orders: [], closing: null })), /La tienda anuló este link/);
+});
+
+test("parte 5: resumen del cierre con las mismas cuentas que el servidor", () => {
+  const data = link({
+    orders: [
+      order({ status: "DELIVERED", driverPayments: [cashPaid(50), cashPaid(40.3, "PAID"), cashPaid(10, "REJECTED")] }),
+      order({ orderId: "o-2", status: "FAILED", driverPayments: [{ kind: "VOUCHER", method: "YAPE", amount: 20, status: "PENDING" }] }),
+      order({ orderId: "o-3", status: "ASSIGNED" }),
+    ],
+  });
+  assert.deepEqual({ ...closeDaySheet.closeDaySummary(data) }, { delivered: 1, failed: 1, pending: 1, hasCash: true, cashExpected: 90.3, vouchersPending: 1 });
+  const hidden = closeDaySheet.closeDaySummary(link({ orders: [order({ status: "DELIVERED", driverPayments: [cashPaid(null)] })] }));
+  assert.equal(hidden.hasCash, true);
+  assert.equal(hidden.cashExpected, null);
+  assert.equal(closeDaySheet.closeDaySummary(link()).hasCash, false);
+  assert.equal(closeDaySheet.parseCash("0"), 0);
+  assert.equal(closeDaySheet.parseCash("80,5"), 80.5);
+  assert.equal(closeDaySheet.parseCash("-1"), null);
+  assert.equal(closeDaySheet.parseCash("1.234"), null);
+});
+
+test("parte 5: hoja de cierre con efectivo precargado y confirmación de pendientes", () => {
+  const data = link({ orders: [order({ status: "DELIVERED", driverPayments: [cashPaid(50), cashPaid(40.3)] }), order({ orderId: "o-3" })] });
+  const html = renderToStaticMarkup(React.createElement(closeDaySheet.default, { link: data, onClose: () => {}, onSubmit: async () => ({ ok: true }) }));
+  for (const label of ["Cerrar el día", "Resumen de tu ruta", "Efectivo cobrado", "S/ 90\.30", "Efectivo que entregas a la tienda", "El pedido sin entregar vuelve conmigo"]) {
+    assert.match(html, new RegExp(label));
+  }
+  assert.match(html, /value="90\.30"/);
+  assert.match(html, /type="checkbox"/);
+  // Sin confirmar el pendiente no deja cerrar.
+  assert.match(html, /disabled=""[^>]*>[^<]*<svg[^>]*lucide-flag/);
+  const allDone = link({ orders: [order({ status: "DELIVERED" }), order({ orderId: "o-2", status: "FAILED" })] });
+  const noCash = renderToStaticMarkup(React.createElement(closeDaySheet.default, { link: allDone, onClose: () => {}, onSubmit: async () => ({ ok: true }) }));
+  assert.doesNotMatch(noCash, /close-cash|type="checkbox"/);
+  assert.doesNotMatch(noCash, /disabled=""[^>]*>[^<]*<svg[^>]*lucide-flag/);
+});
+
+test("parte 5: cierre en JSON sin campos vacíos", () => {
+  assert.equal(actions.closeDayUrl("http://api", "T K"), "http://api/rep/T%20K/close");
+  assert.deepEqual({ ...actions.closeDayBody({ cashDeclared: 80, note: "  vuelto de más ", confirmPending: true }) }, { cashDeclared: 80, note: "vuelto de más", confirmPending: true });
+  assert.deepEqual({ ...actions.closeDayBody({ cashDeclared: null, note: "  ", confirmPending: false }) }, {});
+  assert.deepEqual({ ...actions.closeDayBody({ cashDeclared: 0, note: null, confirmPending: false }) }, { cashDeclared: 0 });
 });

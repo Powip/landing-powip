@@ -87,6 +87,21 @@ export type PostOutcome<T> =
   | { ok: true; data: T }
   | { ok: false; status: number; message: string };
 
+/** Parte 5: cierre del día. Solo con señal, como el código: no va a la cola. */
+export function closeDayUrl(apiBase: string, token: string): string {
+  return `${apiBase}/rep/${encodeURIComponent(token)}/close`;
+}
+
+/** Cuerpo del cierre: sin campos vacíos para que el servidor aplique sus reglas (efectivo y nota). */
+export function closeDayBody(input: { cashDeclared: number | null; note: string | null; confirmPending: boolean }): Record<string, unknown> {
+  const body: Record<string, unknown> = {};
+  if (input.cashDeclared !== null) body.cashDeclared = input.cashDeclared;
+  const note = input.note?.trim();
+  if (note) body.note = note;
+  if (input.confirmPending) body.confirmPending = true;
+  return body;
+}
+
 export function codeActionUrl(apiBase: string, token: string, action: CodeAction, orderId: string): string {
   const base = `${apiBase}/rep/${encodeURIComponent(token)}`;
   return action === "validar" ? `${base}/validar` : `${base}/orders/${encodeURIComponent(orderId)}/${action}`;

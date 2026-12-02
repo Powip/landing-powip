@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { blobToDataUrl, type CodeAction, codeActionUrl, NEED_SIGNAL, postJson, sendAction } from "./actions";
+import { blobToDataUrl, closeDayBody, closeDayUrl, type CodeAction, codeActionUrl, NEED_SIGNAL, postJson, sendAction } from "./actions";
 import {
   applyQueue,
   forgetLink,
@@ -12,10 +12,19 @@ import {
   saveCachedLink,
   saveQueue,
 } from "./offline";
-import type { RepartidorCollectKind, RepartidorDelivered, RepartidorFailureReason, RepartidorLink, RepartidorVoucherMethod } from "./types";
+import type {
+  RepartidorCloseInput,
+  RepartidorClosing,
+  RepartidorCollectKind,
+  RepartidorDelivered,
+  RepartidorFailureReason,
+  RepartidorLink,
+  RepartidorVoucherMethod,
+} from "./types";
 
 const POLL_MS = 20000;
 export const NOT_FOUND = "Este link no existe o ya no está disponible.";
+export const CLOSE_NEEDS_SIGNAL = "Necesitas señal para cerrar el día. Intenta de nuevo cuando tengas conexión.";
 const GENERIC_ERROR = "No pudimos cargar tus pedidos. Revisa tu conexión y vuelve a abrir el link.";
 
 export type ActionResult = { kind: "sent" } | { kind: "queued" } | { kind: "rejected"; message: string };
@@ -50,6 +59,11 @@ export interface RepPortalState {
   requestRelease: (order: OrderRef) => Promise<CodeResult<{ orderId: string; releaseStatus: "REQUESTED" }>>;
   /** Marca entregado un pedido que la tienda liberó. */
   deliverReleased: (order: OrderRef) => Promise<CodeResult<RepartidorDelivered>>;
+  /**
+   * Parte 5: cierra el día. Solo con señal. Usa la misma Idempotency-Key hasta que el cierre pasa: un reintento tras
+   * un corte recibe la primera respuesta sin cerrar dos veces (el servidor no guarda los rechazos de validación).
+   */
+  closeDay: (input: RepartidorCloseInput) => Promise<CodeResult<{ status: "CLOSED"; closing: RepartidorClosing }>>;
 }
 
 function browserStore(): KeyValueStore | null {
@@ -263,6 +277,33 @@ export function useRepPortal(token: string, apiBase: string | undefined): RepPor
     [codeAction],
   );
 
+  const closeKey = useRef<string | null>(null);
+  const closeDay = useCallback<RepPortalState["closeDay"]>(
+    async (input) => {
+      if (!apiBase) return { ok: false, status: 0, message: "Portal sin configurar." };
+      if (typeof navigator !== "undefined" && navigator.onLine === false) {
+        setOffline(true);
+        return { ok: false, status: 0, message: CLOSE_NEEDS_SIGNAL };
+      }
+      closeKey.current ??= newIdempotencyKey();
+      const outcome = await postJson<{ status: "CLOSED"; closing: RepartidorClosing }>(
+        fetch,
+        closeDayUrl(apiBase, token),
+        closeKey.current,
+        closeDayBody(input),
+      );
+      if (!outcome.ok && outcome.status === 0) {
+        setOffline(true);
+        return { ...outcome, message: CLOSE_NEEDS_SIGNAL };
+      }
+      if (outcome.ok) closeKey.current = null;
+      // Cerrado: llega active:false con el resumen. Rechazado: la tienda pudo cerrarlo o haber nuevos pedidos.
+      await load();
+      return outcome;
+    },
+    [apiBase, load, token],
+  );
+
   const shown = useMemo(() => (data ? { ...data, orders: applyQueue(data.orders, queue) } : null), [data, queue]);
 
   return {
@@ -279,5 +320,6 @@ export function useRepPortal(token: string, apiBase: string | undefined): RepPor
     validateCode,
     requestRelease,
     deliverReleased,
+    closeDay,
   };
 }

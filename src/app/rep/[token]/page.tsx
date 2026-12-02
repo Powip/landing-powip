@@ -2,13 +2,15 @@
 
 import { useState } from "react";
 import { useParams } from "next/navigation";
-import { AlertCircle, ArrowRight, CheckCircle2, CloudOff, Link2, Truck, X } from "lucide-react";
+import { AlertCircle, ArrowRight, CheckCircle2, CloudOff, Flag, Link2, Truck, X } from "lucide-react";
+import CloseDaySheet from "@/components/repartidor/CloseDaySheet";
 import CodeSheet from "@/components/repartidor/CodeSheet";
 import CollectSheet from "@/components/repartidor/CollectSheet";
 import FailedSheet from "@/components/repartidor/FailedSheet";
 import OrderCard from "@/components/repartidor/OrderCard";
 import OrderDetail from "@/components/repartidor/OrderDetail";
-import { expiryLabel, timeLabel, todayLabel, UNAVAILABLE_REASON } from "@/components/repartidor/format";
+import { expiryLabel, money, timeLabel, todayLabel, UNAVAILABLE_REASON } from "@/components/repartidor/format";
+import type { RepartidorClosing } from "@/components/repartidor/types";
 import { NOT_FOUND, useRepPortal } from "@/components/repartidor/useRepPortal";
 
 function Unavailable({ message }: { message: string }) {
@@ -25,11 +27,55 @@ function Unavailable({ message }: { message: string }) {
   );
 }
 
+const CLOSED_TITLE: Record<RepartidorClosing["closedBy"], string> = {
+  DRIVER: "¡Ruta completada!",
+  USER: "La tienda cerró el día",
+  SYSTEM: "El link venció",
+};
+const CLOSED_TEXT: Record<RepartidorClosing["closedBy"], string> = {
+  DRIVER: "La tienda recibió el reporte automáticamente. Este link quedó desactivado.",
+  USER: "La tienda cerró el día de este link. Si aún tienes pedidos, pídele uno nuevo.",
+  SYSTEM: "El día se cerró solo al vencer el link. Si aún tienes pedidos, pide uno nuevo a la tienda.",
+};
+
+// Parte 5: pantalla final del link cerrado (mockup: «🏁 ¡Ruta completada!»). Solo cifras, sin datos de clientes.
+function Completed({ closing, businessName }: { closing: RepartidorClosing; businessName: string | null }) {
+  const rows: Array<[string, string]> = [
+    ["No entregados", String(closing.failed)],
+    ["Volvieron a la tienda", String(closing.pending)],
+  ];
+  if (closing.cashDeclared !== null) rows.push(["Efectivo entregado", money(closing.cashDeclared)]);
+  return (
+    <div className="flex min-h-screen items-center justify-center bg-[#1F2937] p-6 text-center font-sans">
+      <div className="w-full max-w-sm">
+        <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-white/10">
+          <Flag className="h-8 w-8 text-white" />
+        </div>
+        <h1 className="mb-2 font-heading text-2xl font-bold text-white">{CLOSED_TITLE[closing.closedBy]}</h1>
+        <p className="mb-1 text-sm text-white/70">
+          {closing.delivered} {closing.delivered === 1 ? "entrega confirmada" : "entregas confirmadas"} hoy
+        </p>
+        <div className="mx-auto my-5 divide-y divide-white/10 rounded-xl bg-white/5 px-4 text-sm">
+          {rows.map(([label, value]) => (
+            <div key={label} className="flex items-center justify-between py-2">
+              <span className="text-white/60">{label}</span>
+              <span className="font-semibold text-white">{value}</span>
+            </div>
+          ))}
+        </div>
+        <p className="mx-auto mb-5 max-w-[280px] text-xs leading-relaxed text-white/50">{CLOSED_TEXT[closing.closedBy]}</p>
+        <p className="text-xs font-semibold text-white/50">{businessName ? `${businessName} · Powip` : "Powip"}</p>
+      </div>
+    </div>
+  );
+}
+
 // Portal del repartidor (Módulo Repartidor): link público por token, sin login.
 // Consulta cada 20 s; si la tienda anula el link o vence, la siguiente consulta trae active:false.
 // Parte 2: detalle del pedido, «No pude entregar» y uso sin señal (última lista guardada + cola de acciones).
 // Parte 3: confirmar con el código del cliente (solo con señal) o con la liberación de la tienda.
 // Parte 4: cobrar en efectivo o con voucher (foto) antes del código; sin señal el cobro queda en cola.
+// Parte 5: «Finalizar ruta y cerrar el día» (solo con señal) y la pantalla final con el resumen del cierre.
 export default function RepartidorPage() {
   const params = useParams();
   const token = typeof params.token === "string" ? params.token : "";
@@ -41,6 +87,7 @@ export default function RepartidorPage() {
   const [codingId, setCodingId] = useState<string | null>(null);
   const [collecting, setCollecting] = useState<{ orderId: string; kind: "VOUCHER" | "CASH" } | null>(null);
   const [confirmed, setConfirmed] = useState<{ orderNumber: string; customerName: string } | null>(null);
+  const [closingDay, setClosingDay] = useState(false);
 
   if (loading) {
     return (
@@ -54,6 +101,7 @@ export default function RepartidorPage() {
   }
 
   if (error || !data) return <Unavailable message={error || NOT_FOUND} />;
+  if (!data.active && data.closing) return <Completed closing={data.closing} businessName={data.businessName} />;
   if (!data.active) return <Unavailable message={data.status === "ACTIVE" ? NOT_FOUND : UNAVAILABLE_REASON[data.status]} />;
 
   const total = data.orders.length;
@@ -269,7 +317,31 @@ export default function RepartidorPage() {
             ))}
           </div>
         )}
+
+        {/* Como el mockup: aparece cuando ya hubo una entrega o un intento; cerrar exige señal y la cola vacía. */}
+        {delivered + failed > 0 && (
+          <div className="px-4 pt-6">
+            <button
+              type="button"
+              onClick={() => {
+                setNotice(null);
+                setClosingDay(true);
+              }}
+              disabled={portal.offline || portal.pending > 0}
+              className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#1F2937] px-4 py-4 text-sm font-bold text-white disabled:opacity-40"
+            >
+              <Flag className="h-4 w-4" />
+              Finalizar ruta y cerrar el día
+            </button>
+            {(portal.offline || portal.pending > 0) && (
+              <p className="mt-2 text-center text-xs text-[#6B7280]">
+                {portal.offline ? "Necesitas señal para cerrar el día." : "Espera a que se envíen tus acciones guardadas."}
+              </p>
+            )}
+          </div>
+        )}
       </div>
+      {closingDay && <CloseDaySheet link={data} onClose={() => setClosingDay(false)} onSubmit={portal.closeDay} />}
     </div>
   );
 }
