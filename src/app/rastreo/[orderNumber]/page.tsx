@@ -93,11 +93,58 @@ const getStatusLabel = (status: string) => {
    Page Component
 ----------------------------------------- */
 
+/** Query del rastreo: `k` (código de entrega) y `t` (token del link que libera la clave de envío). */
+function trackingQuery(accessKey: string, trackingToken: string, identity?: string | null): string {
+  const parts: string[] = [];
+  if (accessKey) parts.push(`k=${encodeURIComponent(accessKey)}`);
+  if (trackingToken) {
+    parts.push(`t=${trackingToken}`);
+    // Cuenta Powip firmada por el frontend: solo viaja junto con el token del link.
+    if (identity) parts.push(`w=${encodeURIComponent(identity)}`);
+  }
+  return parts.length ? `?${parts.join("&")}` : "";
+}
+
 export default function RastreoPage() {
   const params = useParams();
   const orderNumber = params.orderNumber as string;
   // Llave privada del cliente (?k=): solo con ella el servidor manda el código de entrega.
   const accessKey = useSearchParams()?.get("k")?.trim() || "";
+
+  // Token secreto del link del cliente (?t=): sin él el API no devuelve la clave de envío.
+  const rawToken = useSearchParams()?.get("t") ?? "";
+  const trackingToken = /^[A-Za-z0-9_-]{1,128}$/.test(rawToken) ? rawToken : "";
+  const appUrl = process.env.NEXT_PUBLIC_FRONTEND_URL;
+  // Afirmación firmada de la cuenta Powip con sesión en este navegador (solo para el registro de visitas del dueño).
+  // Con token y URL de la app, la primera consulta espera a whoami para llevar la identidad; sin ellos no hay nada que esperar.
+  const needsIdentity = Boolean(trackingToken && appUrl);
+  const [identity, setIdentity] = useState("");
+  const [identityReady, setIdentityReady] = useState(!needsIdentity);
+  useEffect(() => {
+    if (!needsIdentity || !appUrl) return;
+    let cancelled = false;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3000);
+    fetch(`${appUrl.replace(/[/]+$/, "")}/api/auth/whoami`, {
+      credentials: "include",
+      cache: "no-store",
+      signal: controller.signal,
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((body) => {
+        if (!cancelled && typeof body?.w === "string" && body.w.length <= 1024) setIdentity(body.w);
+      })
+      .catch(() => {})
+      .finally(() => {
+        clearTimeout(timer);
+        if (!cancelled) setIdentityReady(true);
+      });
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [needsIdentity, appUrl]);
 
   // Anulado es terminal; entregado con deuda sigue consultando el pago.
   const {
@@ -106,9 +153,10 @@ export default function RastreoPage() {
     error,
     refetch: refetchTracking,
   } = usePollingResource<TrackingData>({
-    url: orderNumber
-      ? `${process.env.NEXT_PUBLIC_API_VENTAS}/tracking/${orderNumber}${accessKey ? `?k=${encodeURIComponent(accessKey)}` : ""}`
-      : null,
+    url:
+      orderNumber && identityReady
+        ? `${process.env.NEXT_PUBLIC_API_VENTAS}/tracking/${orderNumber}${trackingQuery(accessKey, trackingToken, identity)}`
+        : null,
     intervalMs: 30000,
     cache: "no-store",
     discardDataOnError: true,
