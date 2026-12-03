@@ -1,112 +1,359 @@
 "use client";
 
+import { useState } from "react";
 import { useParams } from "next/navigation";
-import { AlertCircle, Radio, Truck } from "lucide-react";
-import type { RepartidorGuia } from "@/components/repartidor/types";
+import { AlertCircle, ArrowRight, CheckCircle2, CloudOff, Flag, Link2, Truck, X } from "lucide-react";
+import CloseDaySheet from "@/components/repartidor/CloseDaySheet";
+import CodeSheet from "@/components/repartidor/CodeSheet";
+import ReleasedSheet from "@/components/repartidor/ReleasedSheet";
+import CollectSheet from "@/components/repartidor/CollectSheet";
+import FailedSheet from "@/components/repartidor/FailedSheet";
 import OrderCard from "@/components/repartidor/OrderCard";
-import { usePollingResource } from "@/lib/usePollingResource";
+import OrderDetail from "@/components/repartidor/OrderDetail";
+import { expiryLabel, money, timeLabel, todayLabel, UNAVAILABLE_REASON } from "@/components/repartidor/format";
+import type { RepartidorClosing } from "@/components/repartidor/types";
+import { NOT_FOUND, useRepPortal } from "@/components/repartidor/useRepPortal";
 
-// Portal del repartidor (spec §3, §7.5, §8) — link público por token de
-// guía, sin login, y sin montos en ninguna parte de esta página. Endpoint
-// asumido: GET /rep/:token. No confirmado con backend. Ver
-// docs/hito1-backend-requirements.md.
+function Unavailable({ message }: { message: string }) {
+  return (
+    <div className="flex min-h-screen items-center justify-center bg-[#F3F4F6] p-4 font-sans">
+      <div className="w-full max-w-md rounded-2xl bg-white p-8 text-center shadow-sm">
+        <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-red-100">
+          <AlertCircle className="h-7 w-7 text-red-600" />
+        </div>
+        <h1 className="mb-2 font-heading text-xl font-bold text-[#1F2937]">Link no disponible</h1>
+        <p className="text-sm text-[#6B7280]">{message}</p>
+      </div>
+    </div>
+  );
+}
+
+const CLOSED_TITLE: Record<RepartidorClosing["closedBy"], string> = {
+  DRIVER: "¡Ruta completada!",
+  USER: "La tienda cerró el día",
+  SYSTEM: "El link venció",
+};
+const CLOSED_TEXT: Record<RepartidorClosing["closedBy"], string> = {
+  DRIVER: "La tienda recibió el reporte automáticamente. Este link quedó desactivado.",
+  USER: "La tienda cerró el día de este link. Si aún tienes pedidos, pídele uno nuevo.",
+  SYSTEM: "El día se cerró solo al vencer el link. Si aún tienes pedidos, pide uno nuevo a la tienda.",
+};
+
+// Parte 5: pantalla final del link cerrado (mockup: «🏁 ¡Ruta completada!»). Solo cifras, sin datos de clientes.
+function Completed({ closing, businessName }: { closing: RepartidorClosing; businessName: string | null }) {
+  const rows: Array<[string, string]> = [
+    ["No entregados", String(closing.failed)],
+    ["Volvieron a la tienda", String(closing.pending)],
+  ];
+  if (closing.cashDeclared !== null) rows.push(["Efectivo entregado", money(closing.cashDeclared)]);
+  return (
+    <div className="flex min-h-screen items-center justify-center bg-[#1F2937] p-6 text-center font-sans">
+      <div className="w-full max-w-sm">
+        <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-white/10">
+          <Flag className="h-8 w-8 text-white" />
+        </div>
+        <h1 className="mb-2 font-heading text-2xl font-bold text-white">{CLOSED_TITLE[closing.closedBy]}</h1>
+        <p className="mb-1 text-sm text-white/70">
+          {closing.delivered} {closing.delivered === 1 ? "entrega confirmada" : "entregas confirmadas"} hoy
+        </p>
+        <div className="mx-auto my-5 divide-y divide-white/10 rounded-xl bg-white/5 px-4 text-sm">
+          {rows.map(([label, value]) => (
+            <div key={label} className="flex items-center justify-between py-2">
+              <span className="text-white/60">{label}</span>
+              <span className="font-semibold text-white">{value}</span>
+            </div>
+          ))}
+        </div>
+        <p className="mx-auto mb-5 max-w-[280px] text-xs leading-relaxed text-white/50">{CLOSED_TEXT[closing.closedBy]}</p>
+        <p className="text-xs font-semibold text-white/50">{businessName ? `${businessName} · Powip` : "Powip"}</p>
+      </div>
+    </div>
+  );
+}
+
+// Portal del repartidor (Módulo Repartidor): link público por token, sin login.
+// Consulta cada 20 s; si la tienda anula el link o vence, la siguiente consulta trae active:false.
+// Parte 2: detalle del pedido, «No pude entregar» y uso sin señal (última lista guardada + cola de acciones).
+// Parte 3: confirmar con el código del cliente (solo con señal) o con la liberación de la tienda.
+// Parte 4: cobrar en efectivo o con voucher (foto) antes del código; sin señal el cobro queda en cola.
+// Parte 5: «Finalizar ruta y cerrar el día» (solo con señal) y la pantalla final con el resumen del cierre.
 export default function RepartidorPage() {
   const params = useParams();
-  const token = params.token as string;
-
-  // Polling cada 20s: cuando el cliente paga en el link de rastreo, esta
-  // tarjeta se debe habilitar sola (spec §7.5), sin que el repartidor
-  // recargue la página. Se detiene solo cuando la guía se cierra.
-  const {
-    data,
-    loading,
-    error,
-    refetch: fetchGuia,
-  } = usePollingResource<RepartidorGuia>({
-    url: token ? `${process.env.NEXT_PUBLIC_API_VENTAS}/rep/${token}` : null,
-    intervalMs: 20000,
-    notFoundMessage: "Este link no existe o ya venció",
-    genericErrorMessage: "Error al cargar los pedidos",
-    shouldStopPolling: (d) => !d.active,
-  });
+  const token = typeof params.token === "string" ? params.token : "";
+  const portal = useRepPortal(token, process.env.NEXT_PUBLIC_API_VENTAS);
+  const { data, loading, error } = portal;
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [failingId, setFailingId] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [codingId, setCodingId] = useState<string | null>(null);
+  const [releasingId, setReleasingId] = useState<string | null>(null);
+  const [collecting, setCollecting] = useState<{ orderId: string; kind: "VOUCHER" | "CASH" } | null>(null);
+  const [confirmed, setConfirmed] = useState<{ orderNumber: string; customerName: string } | null>(null);
+  const [closingDay, setClosingDay] = useState(false);
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-gray-100 flex items-center justify-center">
+      <div className="flex min-h-screen items-center justify-center bg-[#F3F4F6] font-sans">
         <div className="text-center">
-          <div className="animate-spin rounded-full h-10 w-10 border-4 border-teal-600 border-t-transparent mx-auto mb-3"></div>
-          <p className="text-gray-500 text-sm">Cargando tus pedidos...</p>
+          <div className="mx-auto mb-3 h-10 w-10 animate-spin rounded-full border-4 border-[#4C2FB5] border-t-transparent" />
+          <p className="text-sm text-[#6B7280]">Cargando tus pedidos…</p>
         </div>
       </div>
     );
   }
 
-  if (error || !data) {
+  if (error || !data) return <Unavailable message={error || NOT_FOUND} />;
+  if (!data.active && data.closing) return <Completed closing={data.closing} businessName={data.businessName} />;
+  if (!data.active) return <Unavailable message={data.status === "ACTIVE" ? NOT_FOUND : UNAVAILABLE_REASON[data.status]} />;
+
+  const total = data.orders.length;
+  const delivered = data.orders.filter((order) => order.status === "DELIVERED").length;
+  const failed = data.orders.filter((order) => order.status === "FAILED").length;
+  const openOrder = data.orders.find((order) => order.orderId === openId) ?? null;
+  const failingOrder = data.orders.find((order) => order.orderId === failingId) ?? null;
+  const codingOrder = data.orders.find((order) => order.orderId === codingId) ?? null;
+  const releasingOrder = data.orders.find((order) => order.orderId === releasingId) ?? null;
+  const collectingOrder = collecting ? (data.orders.find((order) => order.orderId === collecting.orderId) ?? null) : null;
+
+  const banners = (
+    <>
+      {portal.offline && (
+        <div role="status" className="flex items-center gap-2 bg-amber-100 px-4 py-2 text-xs font-semibold text-amber-900">
+          <CloudOff className="h-4 w-4 shrink-0" />
+          <span>
+            Sin conexión{portal.savedAt ? ` · datos de las ${timeLabel(portal.savedAt)}` : ""}
+            {portal.pending > 0 ? ` · ${portal.pending} por enviar` : ""}
+          </span>
+        </div>
+      )}
+      {!portal.offline && portal.pending > 0 && (
+        <div role="status" className="bg-amber-50 px-4 py-2 text-xs font-semibold text-amber-900">
+          Enviando {portal.pending} {portal.pending === 1 ? "acción guardada" : "acciones guardadas"}…
+        </div>
+      )}
+      {portal.rejected.length > 0 && (
+        <div role="alert" className="flex items-start gap-2 bg-red-50 px-4 py-2 text-xs font-semibold text-red-700">
+          <span className="flex-1">No se pudo registrar: {portal.rejected.join(" · ")}</span>
+          <button type="button" onClick={portal.dismissRejected} aria-label="Cerrar aviso">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+      {notice && (
+        <div role="status" className="flex items-start gap-2 bg-[#C0DDDE] px-4 py-2 text-xs font-semibold text-[#027778]">
+          <CheckCircle2 className="h-4 w-4 shrink-0" />
+          <span className="flex-1">{notice}</span>
+          <button type="button" onClick={() => setNotice(null)} aria-label="Cerrar aviso">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+    </>
+  );
+
+  const sheet = failingOrder && (
+    <FailedSheet
+      order={failingOrder}
+      onClose={() => setFailingId(null)}
+      onSubmit={(input) => portal.markFailed(failingOrder, input)}
+      onDone={(result) => {
+        // Vuelve a la lista para seguir con la ruta.
+        setFailingId(null);
+        setOpenId(null);
+        setNotice(
+          result.kind === "queued"
+            ? `Sin señal: ${failingOrder.orderNumber} quedó guardado y se enviará al volver la conexión.`
+            : `${failingOrder.orderNumber} quedó como no entregado.`,
+        );
+      }}
+    />
+  );
+
+  const showConfirmed = (order: { orderNumber: string; customerName: string }) => {
+    setCodingId(null);
+    setConfirmed({ orderNumber: order.orderNumber, customerName: order.customerName });
+  };
+
+  const codeSheet = codingOrder && (
+    <CodeSheet
+      order={codingOrder}
+      onClose={() => setCodingId(null)}
+      onSubmit={(codigo, photo) => portal.validateCode(codingOrder, codigo, photo)}
+      onDelivered={() => showConfirmed(codingOrder)}
+    />
+  );
+
+  const releasedSheet = releasingOrder && (
+    <ReleasedSheet
+      order={releasingOrder}
+      onClose={() => setReleasingId(null)}
+      onSubmit={(photo) => portal.deliverReleased(releasingOrder, photo)}
+      onDelivered={() => {
+        setReleasingId(null);
+        showConfirmed(releasingOrder);
+      }}
+    />
+  );
+
+  const collectSheet = collecting && collectingOrder && (
+    <CollectSheet
+      order={collectingOrder}
+      kind={collecting.kind}
+      onClose={() => setCollecting(null)}
+      onSubmit={(input) => portal.collect(collectingOrder, input)}
+      onDone={(result) => {
+        setCollecting(null);
+        const what = collecting.kind === "CASH" ? "Efectivo registrado" : "Voucher enviado";
+        setNotice(
+          result.kind === "queued"
+            ? `Sin señal: el cobro de ${collectingOrder.orderNumber} quedó guardado y se enviará al volver la conexión.`
+            : `${what} · por validar. Ya puedes pedir el código al cliente.`,
+        );
+      }}
+    />
+  );
+
+  // Parte 3: pantalla de éxito al confirmar una entrega; «Siguiente entrega» vuelve a la lista.
+  const confirmedOverlay = confirmed && (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#1F2937]/80 p-6 font-sans"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="confirmed-title"
+    >
+      <div className="w-full max-w-sm rounded-2xl bg-white p-8 text-center shadow-lg">
+        <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-[#C0DDDE]">
+          <CheckCircle2 className="h-9 w-9 text-[#027778]" />
+        </div>
+        <h2 id="confirmed-title" className="font-heading text-xl font-bold text-[#1F2937]">
+          Entrega confirmada
+        </h2>
+        <p className="mt-1 text-sm text-[#6B7280]">
+          {confirmed.orderNumber} · {confirmed.customerName}
+        </p>
+        <button
+          type="button"
+          onClick={() => {
+            setConfirmed(null);
+            setOpenId(null);
+          }}
+          className="mt-6 flex w-full items-center justify-center gap-2 rounded-lg bg-[#4C2FB5] px-4 py-3 text-sm font-semibold text-white"
+        >
+          Siguiente entrega
+          <ArrowRight className="h-4 w-4" />
+        </button>
+      </div>
+    </div>
+  );
+
+  if (openOrder) {
+    const toOutcome = (result: { ok: boolean; message?: string }) =>
+      result.ok ? ({ ok: true } as const) : ({ ok: false, message: result.message ?? "" } as const);
     return (
-      <div className="min-h-screen bg-gray-100 flex items-center justify-center p-4">
-        <div className="text-center bg-white rounded-3xl p-8 max-w-md w-full shadow-sm">
-          <div className="w-14 h-14 bg-red-100 rounded-full flex items-center justify-center mx-auto mb-4">
-            <AlertCircle className="h-7 w-7 text-red-500" />
-          </div>
-          <h1 className="text-xl font-bold text-gray-900 mb-1.5">Link no disponible</h1>
-          <p className="text-gray-500 text-sm">{error || "No pudimos cargar esta guía"}</p>
-        </div>
-      </div>
+      <>
+        <div className="sticky top-0 z-40">{banners}</div>
+        <OrderDetail
+          order={openOrder}
+          showCollectAmount={data.config.showCollectAmount}
+          allowVoucher={data.config.allowVoucher}
+          allowCash={data.config.allowCash}
+          onCollect={(kind) => setCollecting({ orderId: openOrder.orderId, kind })}
+          onBack={() => setOpenId(null)}
+          onFailed={() => setFailingId(openOrder.orderId)}
+          onEnterCode={() => setCodingId(openOrder.orderId)}
+          onRequestRelease={async () => {
+            const result = await portal.requestRelease(openOrder);
+            if (result.ok) setNotice(`Avisamos a la tienda. Cuando libere ${openOrder.orderNumber}, podrás entregarlo sin código.`);
+            return toOutcome(result);
+          }}
+          onDeliverReleased={() => setReleasingId(openOrder.orderId)}
+        />
+        {sheet}
+        {codeSheet}
+        {releasedSheet}
+        {collectSheet}
+        {confirmedOverlay}
+      </>
     );
   }
-
-  if (!data.active) {
-    return (
-      <div className="min-h-screen bg-gray-100 flex items-center justify-center p-4">
-        <div className="text-center bg-white rounded-3xl p-8 max-w-md w-full shadow-sm">
-          <div className="w-14 h-14 bg-green-100 rounded-full flex items-center justify-center mx-auto mb-4">
-            <Truck className="h-7 w-7 text-green-600" />
-          </div>
-          <h1 className="text-xl font-bold text-gray-900 mb-1.5">Guía cerrada</h1>
-          <p className="text-gray-500 text-sm">
-            Ya entregaste todos los pedidos de esta guía. Este link ya no está activo.
-          </p>
-        </div>
-      </div>
-    );
-  }
-
-  const deliveredCount = data.orders.filter((o) => o.delivered).length;
 
   return (
-    <div className="min-h-screen bg-gray-100">
-      <header className="bg-white border-b border-gray-200">
-        <div className="max-w-md mx-auto px-4 py-4 text-center">
-          <div className="flex items-center justify-center gap-2 text-gray-900 font-bold">
-            <Truck className="h-5 w-5 text-teal-600" /> Portal del repartidor
+    <div className="min-h-screen bg-[#F3F4F6] font-sans">
+      <div className="sticky top-0 z-40">{banners}</div>
+      <div className="mx-auto max-w-md pb-8">
+        <header className="bg-[#1F2937] px-5 pb-5 pt-6 text-center">
+          <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-white/10">
+            <Truck className="h-6 w-6 text-white" />
           </div>
-          <p className="text-gray-400 text-xs mt-1">
-            {data.businessName} · Guía {data.guiaCodigo}
+          <h1 className="font-heading text-xl font-bold text-white">Portal del repartidor</h1>
+          <p className="mt-1 text-xs text-white/60">
+            {data.businessName ? `${data.businessName} · ` : ""}
+            {todayLabel()}
           </p>
-        </div>
-      </header>
+        </header>
 
-      <main className="max-w-md mx-auto px-4 py-5 space-y-4">
-        <div className="flex items-center gap-2 text-xs font-semibold text-green-700 bg-green-50 border border-green-100 rounded-xl px-3 py-2">
-          <Radio className="h-3.5 w-3.5 animate-pulse" />
-          En vivo — los pagos de los clientes se reflejan al instante
-        </div>
+        <section className="mx-4 mt-4 rounded-xl border border-gray-200 bg-white p-4">
+          <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-[#6B7280]">Tu link (temporal)</p>
+          <div className="mb-2 flex items-center gap-2 rounded-lg bg-[#F3F4F6] px-3 py-2">
+            <Link2 className="h-4 w-4 shrink-0 text-[#027778]" />
+            <span className="truncate text-sm font-semibold text-[#1F2937]">
+              {data.label} · {data.driverName}
+            </span>
+          </div>
+          <p className="text-xs leading-relaxed text-[#6B7280]">
+            {data.courierName} · {expiryLabel(data.expiresAt)}. Al vencer, el link se desactiva solo. No lo compartas.
+          </p>
+        </section>
 
-        <p className="text-xs font-bold uppercase tracking-wide text-gray-400">
-          Pedidos de la guía — {deliveredCount} de {data.orders.length} entregados
-        </p>
+        <h2 className="px-4 pb-2 pt-4 text-[11px] font-bold uppercase tracking-wider text-[#6B7280]">
+          Pedidos del día — {delivered} de {total} entregados
+          {failed > 0 ? ` · ${failed} no ${failed === 1 ? "entregado" : "entregados"}` : ""}
+        </h2>
 
-        <div className="space-y-3">
-          {data.orders.map((order) => (
-            <OrderCard
-              key={order.orderId}
-              token={token}
-              order={order}
-              onValidated={() => fetchGuia()}
-            />
-          ))}
-        </div>
-      </main>
+        {total === 0 ? (
+          <p className="mx-4 rounded-xl border border-gray-200 bg-white p-6 text-center text-sm text-[#6B7280]">
+            Este link no tiene pedidos por ahora.
+          </p>
+        ) : (
+          <div className="space-y-3 px-4">
+            {data.orders.map((order) => (
+              <OrderCard
+                key={order.orderId}
+                order={order}
+                showCollectAmount={data.config.showCollectAmount}
+                onOpen={() => {
+                  setNotice(null);
+                  setOpenId(order.orderId);
+                }}
+              />
+            ))}
+          </div>
+        )}
+
+        {/* Como el mockup: aparece cuando ya hubo una entrega o un intento; cerrar exige señal y la cola vacía. */}
+        {delivered + failed > 0 && (
+          <div className="px-4 pt-6">
+            <button
+              type="button"
+              onClick={() => {
+                setNotice(null);
+                setClosingDay(true);
+              }}
+              disabled={portal.offline || portal.pending > 0}
+              className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#1F2937] px-4 py-4 text-sm font-bold text-white disabled:opacity-40"
+            >
+              <Flag className="h-4 w-4" />
+              Finalizar ruta y cerrar el día
+            </button>
+            {(portal.offline || portal.pending > 0) && (
+              <p className="mt-2 text-center text-xs text-[#6B7280]">
+                {portal.offline ? "Necesitas señal para cerrar el día." : "Espera a que se envíen tus acciones guardadas."}
+              </p>
+            )}
+          </div>
+        )}
+      </div>
+      {closingDay && <CloseDaySheet link={data} onClose={() => setClosingDay(false)} onSubmit={portal.closeDay} />}
     </div>
   );
 }

@@ -30,6 +30,7 @@ const state = load("../src/components/rastreo/clientState.ts", {});
 const codes = load("../src/components/rastreo/deliveryCode.ts", {});
 let resource;
 let pollingOptions;
+let searchQuery = "";
 const emptyComponent = () => null;
 const page = load("../src/app/rastreo/[orderNumber]/page.tsx", {
   react: {
@@ -38,7 +39,10 @@ const page = load("../src/app/rastreo/[orderNumber]/page.tsx", {
     useEffect: () => {},
     useCallback: (callback) => callback,
   },
-  "next/navigation": { useParams: () => ({ orderNumber: "TEST-ORDER" }) },
+  "next/navigation": {
+    useParams: () => ({ orderNumber: "TEST-ORDER" }),
+    useSearchParams: () => new URLSearchParams(searchQuery),
+  },
   "@/components/rastreo/clientState": state,
   "@/components/rastreo/deliveryCode": codes,
   "@/components/rastreo/AgencyPicker": { default: emptyComponent, __esModule: true },
@@ -65,13 +69,15 @@ function fixture(overrides = {}) {
   };
 }
 
-function render(data, error = null) {
+function render(data, error = null, query = "") {
+  searchQuery = query;
   resource = { data, loading: false, error, refetch: () => {} };
   return renderToStaticMarkup(React.createElement(page));
 }
 
 for (const status of ["EN_ENVIO", "ENTREGADO"]) {
-  for (const codeSource of ["shipping", "delivery", "both"]) {
+  // "both" lleva un deliveryCode mal formado: no es un código de Powip y no destraba la clave de agencia.
+  for (const codeSource of ["shipping", "both"]) {
     test(`rendered ${status} with 65/25/40 hides ${codeSource} secrets`, () => {
       const html = render(fixture({
         status,
@@ -92,13 +98,46 @@ for (const status of ["EN_ENVIO", "ENTREGADO"]) {
   });
 }
 
-test("paid render prefers the alternate delivery code without leaking the fallback key", () => {
+// Módulo Repartidor, parte 3: el código de 4 dígitos solo llega con la llave privada k del cliente.
+test("private delivery code shows with balance and the COD amount, and hides the agency lock", () => {
   const html = render(fixture({
+    shippingInfo: null,
+    hasDeliveryCode: true,
+    deliveryCode: { code: "0427", status: "activo" },
+  }), null, "k=TEST-K");
+  assert.match(html, /Tu código de entrega/);
+  assert.match(html, />0427</);
+  assert.match(html, /Paga S\/ 40\.00 al recibir/);
+  assert.doesNotMatch(html, /Código de entrega bloqueado|está en el link que te enviamos/);
+});
+
+test("the tracking request forwards k encoded and never without it", () => {
+  render(fixture(), null, "k=a b&c");
+  assert.equal(pollingOptions.url, "http://unit.test/tracking/TEST-ORDER?k=a%20b");
+  render(fixture());
+  assert.equal(pollingOptions.url, "http://unit.test/tracking/TEST-ORDER");
+});
+
+test("a used private code tells the order was delivered", () => {
+  const html = render(fixture({
+    status: "ENTREGADO",
     totals: { grandTotal: 65, totalPaid: 65, pendingAmount: 0 },
-    deliveryCode: { code: "TEST-DELIVERY-SECRET", status: "activo" },
-  }));
-  assert.match(html, /TEST-DELIVERY-SECRET/);
-  assert.doesNotMatch(html, /TEST-SHIPPING-SECRET/);
+    shippingInfo: null,
+    deliveryCode: { code: "0427", status: "validado" },
+  }), null, "k=TEST-K");
+  assert.match(html, /Código de entrega usado/);
+  assert.doesNotMatch(html, /al recibir/);
+});
+
+test("without k the page points to the WhatsApp link and shows no code", () => {
+  const html = render(fixture({ shippingInfo: null, hasDeliveryCode: true }));
+  assert.match(html, /Tu código de entrega está en el link que te enviamos por WhatsApp/);
+  assert.doesNotMatch(html, /Tu código de entrega<|0427/);
+});
+
+test("an errored refresh hides a stale private code", () => {
+  const html = render(fixture({ shippingInfo: null, deliveryCode: { code: "0427", status: "activo" } }), "refresh failed", "k=TEST-K");
+  assert.doesNotMatch(html, /0427/);
 });
 
 test("backend-redacted key still explains the payment lock to an unpaid shipped customer", () => {

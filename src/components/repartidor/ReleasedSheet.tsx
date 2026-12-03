@@ -1,0 +1,67 @@
+"use client";
+
+import { useState } from "react";
+import { CheckCircle2, Loader2, X } from "lucide-react";
+import DeliveryPhotoField from "./DeliveryPhotoField";
+import type { RepartidorDelivered, RepartidorOrder } from "./types";
+import type { CodeResult } from "./useRepPortal";
+
+interface ReleasedSheetProps {
+  order: RepartidorOrder;
+  onClose: () => void;
+  onSubmit: (photo: Blob) => Promise<CodeResult<RepartidorDelivered>>;
+  onDelivered: (result: RepartidorDelivered) => void;
+}
+
+// «Entregar (liberado por la tienda)»: sin código, pero con la misma foto obligatoria de la entrega.
+export default function ReleasedSheet({ order, onClose, onSubmit, onDelivered }: ReleasedSheetProps) {
+  const [photo, setPhoto] = useState<Blob | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const submit = async () => {
+    if (!photo || saving) return;
+    setSaving(true);
+    setError(null);
+    const result = await onSubmit(photo);
+    setSaving(false);
+    if (result.ok) onDelivered(result.data);
+    else setError(result.message);
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40" role="dialog" aria-modal="true" aria-labelledby="released-title">
+      <div className="max-h-[92vh] w-full max-w-md overflow-y-auto rounded-t-2xl bg-white p-4 pb-6 font-sans">
+        <div className="mb-4 flex items-start justify-between gap-3">
+          <div>
+            <h2 id="released-title" className="font-heading text-lg font-bold text-[#1F2937]">Entregar sin código</h2>
+            <p className="text-xs text-[#6B7280]">
+              {order.orderNumber} · {order.customerName}
+            </p>
+          </div>
+          <button type="button" onClick={onClose} disabled={saving} aria-label="Cerrar" className="rounded-lg p-2 text-[#6B7280] hover:bg-[#F3F4F6]">
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        <DeliveryPhotoField photo={photo} onChange={setPhoto} disabled={saving} />
+
+        {error && (
+          <p role="alert" className="mb-3 rounded-lg bg-red-50 px-3 py-2 text-sm font-medium text-red-700">
+            {error}
+          </p>
+        )}
+
+        <button
+          type="button"
+          onClick={() => void submit()}
+          disabled={!photo || saving}
+          className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#4C2FB5] px-4 py-3 text-sm font-semibold text-white disabled:opacity-40"
+        >
+          {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
+          {saving ? "Enviando…" : "Confirmar entrega"}
+        </button>
+      </div>
+    </div>
+  );
+}

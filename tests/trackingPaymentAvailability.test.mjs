@@ -113,7 +113,7 @@ function harness(data) {
       },
       useCallback: (callback) => callback,
     },
-    "next/navigation": { useParams: () => ({ orderNumber }) },
+    "next/navigation": { useParams: () => ({ orderNumber }), useSearchParams: () => new URLSearchParams() },
     "@/components/rastreo/clientState": state,
     "@/components/rastreo/deliveryCode": codes,
     "@/components/rastreo/AgencyPicker": { default: emptyComponent, __esModule: true },

@@ -10,7 +10,7 @@ const compiled = ts.transpileModule(source, {
   fileName: "deliveryCode.ts",
   compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 },
 }).outputText;
-const { getVisibleDeliveryCode, shouldStopTrackingPolling } = await import(
+const { getPrivateDeliveryCode, getVisibleDeliveryCode, shouldHintPrivateCode, shouldStopTrackingPolling } = await import(
   `data:text/javascript;base64,${Buffer.from(compiled).toString("base64")}`
 );
 
@@ -46,19 +46,57 @@ for (const status of ["PENDIENTE", "PREPARADO", "EN_ENVIO", "ENTREGADO"]) {
   });
 }
 
-test("deliveryCode is preferred only after payment is confirmed", () => {
+test("the agency shipping key never mixes with the Powip delivery code", () => {
   assert.equal(getVisibleDeliveryCode(tracking({
     totals: { grandTotal: 65, totalPaid: 65, pendingAmount: 0 },
-    deliveryCode: { code: deliverySecret, status: "activo" },
-  })), deliverySecret);
-});
-
-test("paid alternative deliveryCode works without a shipping key", () => {
+    deliveryCode: { code: "0427", status: "activo" },
+  })), shippingSecret);
   assert.equal(getVisibleDeliveryCode(tracking({
     totals: { grandTotal: 65, totalPaid: 65, pendingAmount: 0 },
     shippingInfo: null,
-    deliveryCode: { code: deliverySecret, status: "activo" },
-  })), deliverySecret);
+    deliveryCode: { code: "0427", status: "activo" },
+  })), null);
+});
+
+// Módulo Repartidor, parte 3: el servidor solo manda deliveryCode con la llave privada k del cliente.
+test("private delivery code shows even with balance and tells the COD amount", () => {
+  assert.deepEqual(getPrivateDeliveryCode(tracking({ deliveryCode: { code: "0427", status: "activo" } })), {
+    code: "0427", used: false, payOnDelivery: 40,
+  });
+});
+
+test("private delivery code of a paid order asks for nothing to pay", () => {
+  assert.deepEqual(getPrivateDeliveryCode(tracking({
+    totals: { grandTotal: 65, totalPaid: 65, pendingAmount: 0 },
+    deliveryCode: { code: "0427", status: "validado" },
+  })), { code: "0427", used: true, payOnDelivery: null });
+});
+
+for (const pendingAmount of [undefined, null, "40", NaN, Infinity, -5]) {
+  test(`private code with unreliable balance ${String(pendingAmount)} does not invent an amount`, () => {
+    assert.equal(getPrivateDeliveryCode(tracking({
+      totals: { grandTotal: 65, totalPaid: 25, pendingAmount },
+      deliveryCode: { code: "0427", status: "activo" },
+    }))?.payOnDelivery, null);
+  });
+}
+
+test("a cancelled order never shows the private delivery code", () => {
+  assert.equal(getPrivateDeliveryCode(tracking({ status: "ANULADO", deliveryCode: { code: "0427", status: "activo" } })), null);
+});
+
+for (const code of ["", "   ", "12345", "12a4", deliverySecret, 427]) {
+  test(`malformed private code ${JSON.stringify(code)} is not shown`, () => {
+    assert.equal(getPrivateDeliveryCode(tracking({ deliveryCode: { code, status: "activo" } })), null);
+  });
+}
+
+test("without k the page only hints where the code is", () => {
+  assert.equal(shouldHintPrivateCode(tracking({ hasDeliveryCode: true })), true);
+  assert.equal(shouldHintPrivateCode(tracking({ hasDeliveryCode: true, deliveryCode: { code: "0427", status: "activo" } })), false);
+  assert.equal(shouldHintPrivateCode(tracking({ hasDeliveryCode: false })), false);
+  assert.equal(shouldHintPrivateCode(tracking({})), false);
+  assert.equal(shouldHintPrivateCode(tracking({ status: "ANULADO", hasDeliveryCode: true })), false);
 });
 
 test("a cancelled order never releases either code even with zero balance", () => {
@@ -128,4 +166,7 @@ test("the rendered page consumes the gated value, never a raw code", () => {
   assert.match(page, /discardDataOnError: true/);
   assert.match(page, /shouldStopPolling: shouldStopTrackingPolling/);
   assert.doesNotMatch(page, /\{data\.(?:deliveryCode\?*\.code|shippingInfo\?*\.shippingKey)\}/);
+  assert.match(page, /const privateCode = getPrivateDeliveryCode\(data\);/);
+  assert.match(page, /\{privateCode\.code\}/);
+  assert.match(page, /encodeURIComponent\(accessKey\)/);
 });

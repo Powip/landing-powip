@@ -1,0 +1,192 @@
+import type { QueuedAction } from "./offline";
+
+// Envío de acciones del repartidor a ms-ventas. Cada acción lleva su Idempotency-Key: si el celular la manda dos
+// veces (sin señal, doble toque), el servidor devuelve la primera respuesta sin repetir el cambio.
+
+export type SendOutcome =
+  | { kind: "sent" }
+  /** Sin señal o servidor caído: queda en cola y se reintenta. */
+  | { kind: "retry" }
+  /** El servidor la rechazó (motivo inválido, link anulado…): no se reintenta. */
+  | { kind: "rejected"; message: string };
+
+type FetchLike = (input: string, init: RequestInit) => Promise<Response>;
+
+const GENERIC_REJECT = "No se pudo registrar. Intenta de nuevo.";
+
+export function dataUrlToBlob(dataUrl: string): Blob {
+  const [head, body] = dataUrl.split(",", 2);
+  const mime = /data:([^;]+)/.exec(head)?.[1] ?? "image/jpeg";
+  const bytes = atob(body ?? "");
+  const array = new Uint8Array(bytes.length);
+  for (let i = 0; i < bytes.length; i += 1) array[i] = bytes.charCodeAt(i);
+  return new Blob([array], { type: mime });
+}
+
+const ACTION_PATH: Record<QueuedAction["type"], string> = { FAILED: "failed", VOUCHER: "voucher", CASH: "cash" };
+
+export function actionUrl(apiBase: string, token: string, action: QueuedAction): string {
+  return `${apiBase}/rep/${encodeURIComponent(token)}/orders/${encodeURIComponent(action.orderId)}/${ACTION_PATH[action.type]}`;
+}
+
+/** FAILED y VOUCHER van en multipart (pueden llevar foto); CASH va en JSON. */
+export function actionBody(action: QueuedAction): FormData | string {
+  if (action.type === "CASH") return JSON.stringify(action.amount === null ? {} : { amount: action.amount });
+  const form = new FormData();
+  if (action.type === "FAILED") {
+    form.append("reason", action.reason);
+    if (action.note) form.append("note", action.note);
+    if (action.photo) form.append("photo", dataUrlToBlob(action.photo), "foto.jpg");
+    return form;
+  }
+  form.append("method", action.method ?? "YAPE");
+  if (action.amount !== null) form.append("amount", String(action.amount));
+  if (action.photo) form.append("file", dataUrlToBlob(action.photo), "voucher.jpg");
+  return form;
+}
+
+export async function sendAction(
+  fetchImpl: FetchLike,
+  apiBase: string,
+  token: string,
+  action: QueuedAction,
+): Promise<SendOutcome> {
+  let response: Response;
+  try {
+    response = await fetchImpl(actionUrl(apiBase, token, action), {
+      method: "POST",
+      headers: { "Idempotency-Key": action.key, ...(action.type === "CASH" ? { "Content-Type": "application/json" } : {}) },
+      body: actionBody(action),
+      cache: "no-store",
+    });
+  } catch {
+    return { kind: "retry" };
+  }
+  if (response.ok) return { kind: "sent" };
+  if (response.status >= 500 || response.status === 429 || response.status === 408) return { kind: "retry" };
+  let message = GENERIC_REJECT;
+  try {
+    const body = (await response.json()) as { message?: unknown };
+    if (typeof body.message === "string" && !/Exception$/.test(body.message)) message = body.message;
+    else if (Array.isArray(body.message) && typeof body.message[0] === "string") message = body.message[0];
+  } catch {
+    // respuesta sin JSON
+  }
+  return { kind: "rejected", message };
+}
+
+// Parte 3: código de entrega. Estas acciones NO van a la cola sin señal: el código se valida en el servidor
+// (diseño, sección 10), así que sin conexión se avisa y el repartidor reintenta.
+
+export type CodeAction = "validar" | "release-request" | "deliver-released";
+
+const SERVER_DOWN = "No se pudo registrar ahora. Intenta de nuevo en un momento.";
+export const NEED_SIGNAL = "Necesitas señal para validar el código. Intenta de nuevo cuando tengas conexión.";
+
+export type PostOutcome<T> =
+  | { ok: true; data: T }
+  | { ok: false; status: number; message: string };
+
+/** Parte 5: cierre del día. Solo con señal, como el código: no va a la cola. */
+export function closeDayUrl(apiBase: string, token: string): string {
+  return `${apiBase}/rep/${encodeURIComponent(token)}/close`;
+}
+
+/** Cuerpo del cierre: sin campos vacíos para que el servidor aplique sus reglas (efectivo y nota). */
+export function closeDayBody(input: { cashDeclared: number | null; note: string | null; confirmPending: boolean }): Record<string, unknown> {
+  const body: Record<string, unknown> = {};
+  if (input.cashDeclared !== null) body.cashDeclared = input.cashDeclared;
+  const note = input.note?.trim();
+  if (note) body.note = note;
+  if (input.confirmPending) body.confirmPending = true;
+  return body;
+}
+
+export function codeActionUrl(apiBase: string, token: string, action: CodeAction, orderId: string): string {
+  const base = `${apiBase}/rep/${encodeURIComponent(token)}`;
+  return action === "validar" ? `${base}/validar` : `${base}/orders/${encodeURIComponent(orderId)}/${action}`;
+}
+
+export async function postJson<T>(
+  fetchImpl: FetchLike,
+  url: string,
+  key: string,
+  body: Record<string, unknown> | null,
+): Promise<PostOutcome<T>> {
+  let response: Response;
+  try {
+    response = await fetchImpl(url, {
+      method: "POST",
+      headers: { "Idempotency-Key": key, ...(body ? { "Content-Type": "application/json" } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+      cache: "no-store",
+    });
+  } catch {
+    return { ok: false, status: 0, message: NEED_SIGNAL };
+  }
+  return readOutcome<T>(response);
+}
+
+/** Entrega con foto obligatoria (código o liberada): multipart con `photo` y los campos de texto. Solo con señal. */
+export async function postForm<T>(
+  fetchImpl: FetchLike,
+  url: string,
+  key: string,
+  fields: Record<string, string>,
+  photo: Blob,
+): Promise<PostOutcome<T>> {
+  const form = new FormData();
+  for (const [name, value] of Object.entries(fields)) form.append(name, value);
+  form.append("photo", photo, "entrega.jpg");
+  let response: Response;
+  try {
+    response = await fetchImpl(url, { method: "POST", headers: { "Idempotency-Key": key }, body: form, cache: "no-store" });
+  } catch {
+    return { ok: false, status: 0, message: NEED_SIGNAL };
+  }
+  return readOutcome<T>(response);
+}
+
+async function readOutcome<T>(response: Response): Promise<PostOutcome<T>> {
+  let parsed: unknown = null;
+  try {
+    parsed = await response.json();
+  } catch {
+    // respuesta sin JSON
+  }
+  if (response.ok) return { ok: true, data: parsed as T };
+  // El servidor ya manda el motivo en español (código errado, bloqueado, anulado…); se muestra tal cual.
+  const raw = (parsed as { message?: unknown } | null)?.message;
+  const text = typeof raw === "string" ? raw : Array.isArray(raw) && typeof raw[0] === "string" ? raw[0] : null;
+  if (text && !/Exception$|^Internal server error$/i.test(text)) return { ok: false, status: response.status, message: text };
+  if (response.status === 408 || response.status >= 500) return { ok: false, status: response.status, message: SERVER_DOWN };
+  return { ok: false, status: response.status, message: GENERIC_REJECT };
+}
+
+/** Reduce la foto en el celular (máx. 1600 px, JPG 0,8) para que suba rápido con mala señal. */
+export async function compressPhoto(file: File, maxSide = 1600, quality = 0.8): Promise<Blob> {
+  try {
+    const bitmap = await createImageBitmap(file);
+    const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(bitmap.width * scale);
+    canvas.height = Math.round(bitmap.height * scale);
+    canvas.getContext("2d")?.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    bitmap.close();
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", quality));
+    if (blob) return blob;
+  } catch {
+    // El navegador no pudo leerla (p. ej. HEIC): se intenta con el archivo original.
+  }
+  if (/^image\/(jpeg|png|webp)$/.test(file.type)) return file;
+  throw new Error("Usa una foto JPG o PNG.");
+}
+
+export function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+}
