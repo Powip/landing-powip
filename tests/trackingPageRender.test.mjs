@@ -118,6 +118,15 @@ test("the tracking request forwards k encoded and never without it", () => {
   assert.equal(pollingOptions.url, "http://unit.test/tracking/TEST-ORDER");
 });
 
+test("the tracking request forwards the link token t only when well formed", () => {
+  render(fixture(), null, "t=abc_DEF-123");
+  assert.equal(pollingOptions.url, "http://unit.test/tracking/TEST-ORDER?t=abc_DEF-123");
+  render(fixture(), null, "k=x&t=abc");
+  assert.equal(pollingOptions.url, "http://unit.test/tracking/TEST-ORDER?k=x&t=abc");
+  render(fixture(), null, "t=bad%26token");
+  assert.equal(pollingOptions.url, "http://unit.test/tracking/TEST-ORDER");
+});
+
 test("a used private code tells the order was delivered", () => {
   const html = render(fixture({
     status: "ENTREGADO",
