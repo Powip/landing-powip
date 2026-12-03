@@ -93,11 +93,27 @@ const getStatusLabel = (status: string) => {
    Page Component
 ----------------------------------------- */
 
+/** Query del rastreo: `k` (código de entrega) y `t` (token del link que libera la clave de envío). */
+function trackingQuery(accessKey: string, trackingToken: string): string {
+  const params = new URLSearchParams();
+  if (accessKey) params.set("k", accessKey);
+  if (trackingToken) params.set("t", trackingToken);
+  const q = params.toString();
+  return q ? `?${q}` : "";
+}
+
 export default function RastreoPage() {
   const params = useParams();
   const orderNumber = params.orderNumber as string;
   // Llave privada del cliente (?k=): solo con ella el servidor manda el código de entrega.
   const accessKey = useSearchParams()?.get("k")?.trim() || "";
+
+  // Token secreto del link del cliente (?t=): sin él el API no devuelve la clave de envío.
+  const [trackingToken, setTrackingToken] = useState<string | null>(null);
+  useEffect(() => {
+    const t = new URLSearchParams(window.location.search).get("t");
+    setTrackingToken(t && /^[A-Za-z0-9_-]{1,128}$/.test(t) ? t : "");
+  }, []);
 
   // Anulado es terminal; entregado con deuda sigue consultando el pago.
   const {
@@ -106,9 +122,10 @@ export default function RastreoPage() {
     error,
     refetch: refetchTracking,
   } = usePollingResource<TrackingData>({
-    url: orderNumber
-      ? `${process.env.NEXT_PUBLIC_API_VENTAS}/tracking/${orderNumber}${accessKey ? `?k=${encodeURIComponent(accessKey)}` : ""}`
-      : null,
+    url:
+      orderNumber && trackingToken !== null
+        ? `${process.env.NEXT_PUBLIC_API_VENTAS}/tracking/${orderNumber}${trackingQuery(accessKey, trackingToken)}`
+        : null,
     intervalMs: 30000,
     cache: "no-store",
     discardDataOnError: true,
