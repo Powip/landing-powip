@@ -94,10 +94,14 @@ const getStatusLabel = (status: string) => {
 ----------------------------------------- */
 
 /** Query del rastreo: `k` (código de entrega) y `t` (token del link que libera la clave de envío). */
-function trackingQuery(accessKey: string, trackingToken: string): string {
+function trackingQuery(accessKey: string, trackingToken: string, identity?: string | null): string {
   const params = new URLSearchParams();
   if (accessKey) params.set("k", accessKey);
-  if (trackingToken) params.set("t", trackingToken);
+  if (trackingToken) {
+    params.set("t", trackingToken);
+    // Cuenta Powip firmada por el frontend: solo viaja junto con el token del link.
+    if (identity) params.set("w", identity);
+  }
   const q = params.toString();
   return q ? `?${q}` : "";
 }
@@ -110,9 +114,38 @@ export default function RastreoPage() {
 
   // Token secreto del link del cliente (?t=): sin él el API no devuelve la clave de envío.
   const [trackingToken, setTrackingToken] = useState<string | null>(null);
+  // Afirmación firmada de la cuenta Powip con sesión en este navegador (solo para el registro de visitas del dueño).
+  const [identity, setIdentity] = useState("");
   useEffect(() => {
     const t = new URLSearchParams(window.location.search).get("t");
-    setTrackingToken(t && /^[A-Za-z0-9_-]{1,128}$/.test(t) ? t : "");
+    const token = t && /^[A-Za-z0-9_-]{1,128}$/.test(t) ? t : "";
+    const appUrl = process.env.NEXT_PUBLIC_FRONTEND_URL;
+    if (!token || !appUrl) {
+      setTrackingToken(token);
+      return;
+    }
+    let cancelled = false;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3000);
+    fetch(`${appUrl.replace(/[/]+$/, "")}/api/auth/whoami`, {
+      credentials: "include",
+      cache: "no-store",
+      signal: controller.signal,
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((body) => {
+        if (!cancelled && typeof body?.w === "string" && body.w.length <= 1024) setIdentity(body.w);
+      })
+      .catch(() => {})
+      .finally(() => {
+        clearTimeout(timer);
+        if (!cancelled) setTrackingToken(token);
+      });
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      controller.abort();
+    };
   }, []);
 
   // Anulado es terminal; entregado con deuda sigue consultando el pago.
@@ -124,7 +157,7 @@ export default function RastreoPage() {
   } = usePollingResource<TrackingData>({
     url:
       orderNumber && trackingToken !== null
-        ? `${process.env.NEXT_PUBLIC_API_VENTAS}/tracking/${orderNumber}${trackingQuery(accessKey, trackingToken)}`
+        ? `${process.env.NEXT_PUBLIC_API_VENTAS}/tracking/${orderNumber}${trackingQuery(accessKey, trackingToken, identity)}`
         : null,
     intervalMs: 30000,
     cache: "no-store",
