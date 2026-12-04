@@ -51,6 +51,8 @@ export interface TrackingData {
   mercadoPagoInReview?: number | null;
   shippingInfo?: {
     shippingKey?: string | null;
+    /** true = pedido pagado con clave oculta porque el link no trae token; se libera con los últimos 4 dígitos del celular. */
+    shippingKeyLocked?: boolean;
     shippingCode?: string | null;
     shalomDestinationAgency?: string | null;
     /** Agencia de retiro de otros couriers (p. ej. Olva); Shalom usa shalomDestinationAgency. */

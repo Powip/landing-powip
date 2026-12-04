@@ -94,13 +94,21 @@ const getStatusLabel = (status: string) => {
 ----------------------------------------- */
 
 /** Query del rastreo: `k` (código de entrega) y `t` (token del link que libera la clave de envío). */
-function trackingQuery(accessKey: string, trackingToken: string, identity?: string | null): string {
+function trackingQuery(
+  accessKey: string,
+  trackingToken: string,
+  identity?: string | null,
+  phoneLast4?: string | null,
+): string {
   const parts: string[] = [];
   if (accessKey) parts.push(`k=${encodeURIComponent(accessKey)}`);
   if (trackingToken) {
     parts.push(`t=${trackingToken}`);
     // Cuenta Powip firmada por el frontend: solo viaja junto con el token del link.
     if (identity) parts.push(`w=${encodeURIComponent(identity)}`);
+  } else if (phoneLast4 && /^\d{4}$/.test(phoneLast4)) {
+    // Link enviado antes del token: los últimos 4 dígitos del celular del pedido liberan la clave (solo si está pagado).
+    parts.push(`p=${phoneLast4}`);
   }
   return parts.length ? `?${parts.join("&")}` : "";
 }
@@ -119,6 +127,8 @@ export default function RastreoPage() {
   // Con token y URL de la app, la primera consulta espera a whoami para llevar la identidad; sin ellos no hay nada que esperar.
   const needsIdentity = Boolean(trackingToken && appUrl);
   const [identity, setIdentity] = useState("");
+  const [phoneLast4, setPhoneLast4] = useState("");
+  const [phoneInput, setPhoneInput] = useState("");
   const [identityReady, setIdentityReady] = useState(!needsIdentity);
   useEffect(() => {
     if (!needsIdentity || !appUrl) return;
@@ -155,7 +165,7 @@ export default function RastreoPage() {
   } = usePollingResource<TrackingData>({
     url:
       orderNumber && identityReady
-        ? `${process.env.NEXT_PUBLIC_API_VENTAS}/tracking/${orderNumber}${trackingQuery(accessKey, trackingToken, identity)}`
+        ? `${process.env.NEXT_PUBLIC_API_VENTAS}/tracking/${orderNumber}${trackingQuery(accessKey, trackingToken, identity, phoneLast4)}`
         : null,
     intervalMs: 30000,
     cache: "no-store",
@@ -329,6 +339,8 @@ export default function RastreoPage() {
   // La clave de agencia espera el pago total; el código privado de Powip no (en COD se paga al recibir).
   const deliveryCodeBlocked = !isCancelled && !privateCode && !hasConfirmedFullPayment(data) &&
     Boolean(data.shippingInfo);
+  // Link sin token de un pedido pagado: el servidor avisa que hay clave y pide los últimos 4 dígitos del celular.
+  const keyLocked = !isCancelled && !deliveryCode && data.shippingInfo?.shippingKeyLocked === true;
   const upsellAntes = upsellOffers.filter((o) => o.showWhen === "antes" || o.showWhen === "ambos");
   const upsellDespues = upsellOffers.filter((o) => o.showWhen === "despues" || o.showWhen === "ambos");
   const customerAddress = [data.customer.district, data.customer.city, data.customer.province]
@@ -873,6 +885,48 @@ export default function RastreoPage() {
               Tu código de entrega está en el link que te enviamos por WhatsApp.
             </p>
           </div>
+        )}
+
+        {keyLocked && (
+          <form
+            className="bg-amber-500/10 border border-amber-500/20 rounded-3xl p-6 space-y-3"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (/^\d{4}$/.test(phoneInput)) setPhoneLast4(phoneInput);
+            }}
+          >
+            <div className="flex items-start gap-3">
+              <Lock className="h-5 w-5 text-amber-300 mt-0.5 flex-shrink-0" />
+              <div>
+                <p className="text-amber-200 font-semibold">Tu pedido está pagado. Confirma que eres tú</p>
+                <p className="text-white/60 text-sm mt-1">
+                  Escribe los últimos 4 dígitos del celular con el que hiciste el pedido para ver tu clave de envío.
+                </p>
+              </div>
+            </div>
+            <div className="flex gap-2">
+              <input
+                inputMode="numeric"
+                autoComplete="off"
+                maxLength={4}
+                value={phoneInput}
+                onChange={(e) => setPhoneInput(e.target.value.replace(/\D/g, "").slice(0, 4))}
+                placeholder="0000"
+                aria-label="Últimos 4 dígitos del celular"
+                className="flex-1 min-w-0 bg-black/20 border border-white/10 rounded-xl px-4 py-3 text-white font-mono tracking-[0.4em] text-center"
+              />
+              <button
+                type="submit"
+                disabled={phoneInput.length !== 4}
+                className="bg-amber-400 text-slate-900 font-semibold rounded-xl px-5 py-3 disabled:opacity-40"
+              >
+                Ver clave
+              </button>
+            </div>
+            {phoneLast4 && (
+              <p className="text-red-300 text-sm">Esos dígitos no coinciden. Revisa e intenta de nuevo.</p>
+            )}
+          </form>
         )}
 
         {deliveryCodeBlocked && (
