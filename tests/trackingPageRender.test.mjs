@@ -155,6 +155,20 @@ test("backend-redacted key still explains the payment lock to an unpaid shipped 
   assert.doesNotMatch(html, /TEST-SHIPPING-SECRET|Código de entrega activo/);
 });
 
+test("paid order with a locked key (old link without token) asks for the last 4 phone digits and shows no key", () => {
+  const html = render(fixture({
+    totals: { grandTotal: 65, totalPaid: 65, pendingAmount: 0 },
+    shippingInfo: { shippingKey: null, shippingKeyLocked: true },
+  }));
+  assert.match(html, /últimos 4 dígitos del celular/);
+  assert.doesNotMatch(html, /TEST-SHIPPING-SECRET|Código de entrega activo|Esos dígitos no coinciden/);
+});
+
+test("an order with debt never offers the phone unlock", () => {
+  const html = render(fixture({ shippingInfo: { shippingKey: null, shippingKeyLocked: false } }));
+  assert.doesNotMatch(html, /últimos 4 dígitos del celular/);
+});
+
 test("cancelled paid render never includes either secret", () => {
   const html = render(fixture({
     status: "ANULADO",
