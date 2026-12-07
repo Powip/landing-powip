@@ -28,6 +28,7 @@ import {
 import { reviewAmounts, totalBreakdown } from "@/components/rastreo/amounts";
 import AgencyPicker from "@/components/rastreo/AgencyPicker";
 import YapePanel from "@/components/rastreo/YapePanel";
+import ReceiptConfirm from "@/components/rastreo/ReceiptConfirm";
 import UpsellList from "@/components/rastreo/UpsellList";
 import RecompraFlow from "@/components/rastreo/RecompraFlow";
 import { usePollingResource } from "@/lib/usePollingResource";
@@ -1037,8 +1038,20 @@ export default function RastreoPage() {
           <UpsellList orderNumber={orderNumber} offers={upsellDespues} onAdded={handleUpsellAdded} />
         )}
 
-        {/* Confirmar recepción */}
-        {clientState === "camino" && (
+        {/* Entrega validada: «Recibí» con la llave del link o los últimos 4 dígitos del celular. */}
+        {data.receiptConfirmation && (
+          <ReceiptConfirm
+            orderNumber={orderNumber}
+            apiBase={process.env.NEXT_PUBLIC_API_VENTAS}
+            accessKey={accessKey}
+            phoneLast4={phoneLast4}
+            receipt={data.receiptConfirmation}
+            onConfirmed={() => void fetchTracking()}
+          />
+        )}
+
+        {/* Confirmar recepción (pedidos fuera de la entrega validada: sin cambios) */}
+        {clientState === "camino" && !data.receiptConfirmation && (
           <div className="bg-white/5 backdrop-blur-lg rounded-3xl p-6 border border-white/10 text-center space-y-3">
             <p className="text-white font-semibold">¿Ya recibiste tu pedido?</p>
             <p className="text-white/50 text-xs">Confírmalo para cerrar tu orden.</p>

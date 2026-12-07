@@ -1,5 +1,5 @@
 import { ChevronRight, CloudOff, MapPin, MessageCircle, Phone } from "lucide-react";
-import { failureReasonLabel, money, PAYMENT_CHIP, whatsappHref } from "./format";
+import { failureReasonLabel, mapsSearchHref, money, PAYMENT_CHIP, whatsappHref } from "./format";
 import type { RepartidorOrder } from "./types";
 
 interface OrderCardProps {
@@ -7,15 +7,23 @@ interface OrderCardProps {
   showCollectAmount: boolean;
   /** En la lista: abre el detalle del pedido (acciones del repartidor). */
   onOpen?: () => void;
+  /** Entrega validada: el link pide revisión de la tienda (solo empresas con la función activa). */
+  reviewMode?: boolean;
 }
 
 // Tarjeta del pedido. En la lista lleva «Ver detalle»; las acciones (No pude entregar, y luego confirmar con código)
 // viven en el detalle.
-export default function OrderCard({ order, showCollectAmount, onOpen }: OrderCardProps) {
+export default function OrderCard({ order, showCollectAmount, onOpen, reviewMode = false }: OrderCardProps) {
   const chip = PAYMENT_CHIP[order.paymentType];
   const delivered = order.status === "DELIVERED";
   const failed = order.status === "FAILED";
-  const collect = showCollectAmount && order.paymentType !== "PREPAID" ? order.amountToCollect : null;
+  const charges = showCollectAmount && order.paymentType !== "PREPAID";
+  // Entrega validada: «Cobrar» es solo lo que falta. Lo ya cobrado y pendiente de validar va aparte, igual que en la
+  // tienda (antes el portal mostraba el saldo completo aunque el voucher ya lo cubría).
+  const pendingDriver = reviewMode && charges ? (order.pendingDriverAmount ?? 0) : 0;
+  const collect = !charges ? null : reviewMode && order.uncoveredAmount !== null ? order.uncoveredAmount : order.amountToCollect;
+  const review = reviewMode ? (order.reviewStatus ?? null) : null;
+  const mapsHref = order.mapsUrl ?? (reviewMode ? mapsSearchHref(order.address) : null);
 
   return (
     <article
@@ -29,7 +37,17 @@ export default function OrderCard({ order, showCollectAmount, onOpen }: OrderCar
         </div>
         <div className="flex shrink-0 flex-col items-end gap-1">
           <span className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${chip.className}`}>{chip.label}</span>
-          {delivered && <span className="rounded-full bg-green-100 px-2.5 py-1 text-[11px] font-semibold text-green-800">Entregado</span>}
+          {delivered && review === "PENDING" && (
+            <span data-testid="rep-review-pending" className="rounded-full bg-amber-100 px-2.5 py-1 text-[11px] font-semibold text-amber-800">
+              Entregado, por validar
+            </span>
+          )}
+          {delivered && review === "APPROVED" && (
+            <span className="rounded-full bg-green-100 px-2.5 py-1 text-[11px] font-semibold text-green-800">Conforme</span>
+          )}
+          {delivered && review !== "PENDING" && review !== "APPROVED" && (
+            <span className="rounded-full bg-green-100 px-2.5 py-1 text-[11px] font-semibold text-green-800">Entregado</span>
+          )}
           {failed && <span className="rounded-full bg-red-100 px-2.5 py-1 text-[11px] font-semibold text-red-700">No entregado</span>}
           {!delivered && order.needsCollection === false && (order.driverPayments ?? []).some((payment) => payment.status === "PENDING") && (
             <span className="rounded-full bg-[#C0DDDE] px-2.5 py-1 text-[11px] font-semibold text-[#027778]">Cobro por validar</span>
@@ -59,6 +77,12 @@ export default function OrderCard({ order, showCollectAmount, onOpen }: OrderCar
         )}
         <dt className="font-medium text-[#6B7280]">Dirección</dt>
         <dd className="font-semibold text-[#1F2937]">{order.address}</dd>
+        {order.reference && (
+          <>
+            <dt className="font-medium text-[#6B7280]">Referencia</dt>
+            <dd className="font-semibold text-[#1F2937]">{order.reference}</dd>
+          </>
+        )}
         {order.note && (
           <>
             <dt className="font-medium text-[#6B7280]">Comentario</dt>
@@ -71,12 +95,18 @@ export default function OrderCard({ order, showCollectAmount, onOpen }: OrderCar
         <p data-testid="rep-failure" className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
           {failureReasonLabel(order.failureReason)}
           {order.failureNote ? ` · ${order.failureNote}` : ""}
+          {order.failureReason === "STORE_REJECTED" && order.reviewReason ? ` · ${order.reviewReason}` : ""}
         </p>
       )}
 
-      {collect !== null && (
+      {collect !== null && (!reviewMode || collect > 0.005 || pendingDriver <= 0.005) && (
         <p className="pt-3 font-heading text-lg font-bold text-[#1F2937]">
-          Cobrar {money(collect)}
+          {reviewMode && collect <= 0.005 ? "Nada por cobrar" : `Cobrar ${money(collect)}`}
+        </p>
+      )}
+      {pendingDriver > 0.005 && (
+        <p data-testid="rep-pending-driver" className="pt-3 text-sm font-semibold text-[#027778]">
+          Ya cobraste {money(pendingDriver)} · la tienda lo valida
         </p>
       )}
       {showCollectAmount && order.paymentType === "COD_ADVANCE" && order.advancePaid !== null && (
@@ -89,11 +119,11 @@ export default function OrderCard({ order, showCollectAmount, onOpen }: OrderCar
         <p className="mt-3 text-xs font-medium text-[#027778]">Pedido ya pagado. No cobres nada al cliente.</p>
       )}
 
-      {!delivered && (order.phone || order.mapsUrl) && (
+      {!delivered && (order.phone || mapsHref) && (
         <div className="mt-3 flex gap-2">
-          {order.mapsUrl && (
+          {mapsHref && (
             <a
-              href={order.mapsUrl}
+              href={mapsHref}
               target="_blank"
               rel="noopener noreferrer"
               className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#C0DDDE] px-3 py-2 text-xs font-semibold text-[#156588]"

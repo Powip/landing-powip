@@ -32,12 +32,19 @@ const format = load("../src/components/repartidor/format.ts", {});
 const orderCard = load("../src/components/repartidor/OrderCard.tsx", { "./format": format });
 const offline = load("../src/components/repartidor/offline.ts", {});
 const actions = load("../src/components/repartidor/actions.ts", {}, { FormData, Blob, atob });
-const orderDetail = load("../src/components/repartidor/OrderDetail.tsx", { "./OrderCard": orderCard, "./format": format });
+const photoMeta = load("../src/components/repartidor/photoMeta.ts", {}, { WeakMap, Promise, Number, Date, setTimeout, clearTimeout });
+const payToBlock = load("../src/components/repartidor/PayToBlock.tsx", { "./format": format });
+const orderDetail = load("../src/components/repartidor/OrderDetail.tsx", { "./OrderCard": orderCard, "./format": format, "./PayToBlock": payToBlock });
 const failedSheet = load("../src/components/repartidor/FailedSheet.tsx", { "./actions": actions, "./format": format });
-const deliveryPhotoField = load("../src/components/repartidor/DeliveryPhotoField.tsx", { "./actions": actions });
+const deliveryPhotoField = load("../src/components/repartidor/DeliveryPhotoField.tsx", { "./actions": actions, "./photoMeta": photoMeta });
 const codeSheet = load("../src/components/repartidor/CodeSheet.tsx", { "./DeliveryPhotoField": deliveryPhotoField });
 const releasedSheet = load("../src/components/repartidor/ReleasedSheet.tsx", { "./DeliveryPhotoField": deliveryPhotoField });
-const collectSheet = load("../src/components/repartidor/CollectSheet.tsx", { "./actions": actions, "./format": format });
+const collectSheet = load("../src/components/repartidor/CollectSheet.tsx", {
+  "./actions": actions, "./format": format, "./PayToBlock": payToBlock, "./photoMeta": photoMeta,
+});
+const depositSheet = load("../src/components/repartidor/DepositSheet.tsx", {
+  "./actions": actions, "./format": format, "./PayToBlock": payToBlock, "./photoMeta": photoMeta, "./CollectSheet": collectSheet,
+});
 const closeDaySheet = load("../src/components/repartidor/CloseDaySheet.tsx", { "./format": format });
 let resource;
 let hookArgs;
@@ -50,6 +57,7 @@ const page = load("../src/app/rep/[token]/page.tsx", {
   "@/components/repartidor/ReleasedSheet": releasedSheet,
   "@/components/repartidor/CollectSheet": collectSheet,
   "@/components/repartidor/CloseDaySheet": closeDaySheet,
+  "@/components/repartidor/DepositSheet": depositSheet,
   "@/components/repartidor/format": format,
   "@/components/repartidor/useRepPortal": {
     NOT_FOUND: "Este link no existe o ya no está disponible.",
@@ -552,4 +560,129 @@ test("parte 5: cierre en JSON sin campos vacíos", () => {
   assert.deepEqual({ ...actions.closeDayBody({ cashDeclared: 80, note: "  vuelto de más ", confirmPending: true }) }, { cashDeclared: 80, note: "vuelto de más", confirmPending: true });
   assert.deepEqual({ ...actions.closeDayBody({ cashDeclared: null, note: "  ", confirmPending: false }) }, {});
   assert.deepEqual({ ...actions.closeDayBody({ cashDeclared: 0, note: null, confirmPending: false }) }, { cashDeclared: 0 });
+});
+
+// Entrega validada: solo links con revisión de la tienda (reviewMode). Sin reviewMode todo sigue igual.
+const payTo = {
+  destinations: [
+    { id: "yape-1", method: "YAPE_QR", label: "Yape tienda", holder: "Tienda Prueba SAC", phone: "999111222", bank: null,
+      accountNumber: null, cci: null, qrUrl: null },
+    { id: "bcp-1", method: "TRANSFERENCIA", label: "BCP soles", holder: "Tienda Prueba SAC", phone: null, bank: "BCP",
+      accountNumber: "191-0000000-0-00", cci: null, qrUrl: null },
+  ],
+  whatsapp: "987000111",
+  mercadoPago: true,
+};
+const deposit = (overrides = {}) => ({ cashExpected: 0, deposited: 0, approved: 0, missing: 0, deposits: [], ...overrides });
+
+test("entrega validada: «Cobrar» es solo lo que falta; lo ya cobrado va «por validar» (caso ORD-164742)", () => {
+  const paid = order({
+    amountToCollect: 115, uncoveredAmount: 0, pendingDriverAmount: 115, needsCollection: false,
+    driverPayments: [{ kind: "VOUCHER", method: "YAPE", amount: 115, status: "PENDING" }],
+  });
+  const before = render(link({ orders: [paid] }));
+  assert.match(before, /Cobrar S\/ 115\.00/, "sin revisión no cambia nada");
+  const after = render(link({ reviewMode: "DOUBLE_CHECK", payTo, cashDeposit: deposit(), orders: [paid] }));
+  assert.doesNotMatch(after, /Cobrar S\/ 115\.00/);
+  assert.match(after, /Ya cobraste S\/ 115\.00 · la tienda lo valida/);
+  const nothing = render(link({ reviewMode: "DOUBLE_CHECK", orders: [order({ amountToCollect: 0, uncoveredAmount: 0, pendingDriverAmount: 0 })] }));
+  assert.match(nothing, /Nada por cobrar/);
+});
+
+test("entrega validada: entregado queda «por validar»; no conforme vuelve con el motivo de la tienda", () => {
+  const html = render(link({
+    reviewMode: "DOUBLE_CHECK",
+    orders: [
+      order({ status: "DELIVERED", deliveredVia: "CODE", reviewStatus: "PENDING" }),
+      order({ orderId: "o-2", orderNumber: "ORD-000006", status: "FAILED", failureReason: "STORE_REJECTED", reviewStatus: "REJECTED", reviewReason: "No es la casa" }),
+      order({ orderId: "o-3", orderNumber: "ORD-000007", status: "DELIVERED", reviewStatus: "APPROVED" }),
+    ],
+  }));
+  assert.match(html, /Entregado, por validar/);
+  assert.match(html, /La tienda marcó la entrega como no conforme · No es la casa/);
+  assert.match(html, /Conforme/);
+  const detail = renderToStaticMarkup(React.createElement(orderDetail.default, {
+    order: order({ status: "FAILED", failureReason: "STORE_REJECTED", reviewStatus: "REJECTED", reviewReason: "No es la casa" }),
+    showCollectAmount: true, allowVoucher: true, allowCash: true, onCollect: () => {}, onBack: () => {}, onFailed: () => {},
+    onEnterCode: () => {}, onRequestRelease: async () => ({ ok: true }), onDeliverReleased: () => {}, reviewMode: true, payTo,
+  }));
+  assert.match(detail, /Motivo: No es la casa\. El pedido vuelve a tu ruta/);
+});
+
+test("entrega validada: referencia aparte y mapa por dirección si el pedido no trae link", () => {
+  const html = render(link({ reviewMode: "DOUBLE_CHECK", orders: [order({ mapsUrl: null, reference: "Puerta verde" })] }));
+  assert.match(html, /Referencia<\/dt><dd[^>]*>Puerta verde/);
+  assert.match(html, /google\.com\/maps\/search\/\?api=1&amp;query=Av\.%20Prueba%20123%20%C2%B7%20Lima/);
+  const plain = render(link({ orders: [order({ mapsUrl: null })] }));
+  assert.doesNotMatch(plain, /Ver mapa/, "sin revisión no se agrega el mapa por dirección");
+});
+
+test("entrega validada: con saldo muestra los medios de pago del negocio sin inventar datos", () => {
+  const due = order({ needsCollection: true, uncoveredAmount: 115, amountToCollect: 115 });
+  const html = renderToStaticMarkup(React.createElement(orderDetail.default, {
+    order: due, showCollectAmount: true, allowVoucher: true, allowCash: true, onCollect: () => {}, onBack: () => {}, onFailed: () => {},
+    onEnterCode: () => {}, onRequestRelease: async () => ({ ok: true }), onDeliverReleased: () => {}, reviewMode: true, payTo,
+  }));
+  for (const text of ["Medios de pago de la tienda", "Yape tienda", "Celular: 999111222", "Banco: BCP", "Cuenta: 191-0000000-0-00",
+    "La tienda acepta Mercado Pago", "wa\.me/51987000111", "sube la foto del comprobante"]) {
+    assert.match(html, new RegExp(text));
+  }
+  assert.doesNotMatch(html, /CCI:/, "un dato vacío no se muestra");
+  const empty = renderToStaticMarkup(React.createElement(payToBlock.default, {
+    payTo: { destinations: [], whatsapp: null, mercadoPago: false }, title: "Deposita a la tienda",
+  }));
+  assert.match(empty, /La tienda no registró sus medios de pago/);
+  assert.doesNotMatch(empty, /wa\.me/);
+});
+
+test("entrega validada: efectivo sin comprobante no deja cerrar el día y ofrece subirlo", () => {
+  const cashOrder = order({ status: "DELIVERED", reviewStatus: "PENDING", driverPayments: [cashPaid(115)] });
+  const data = link({ reviewMode: "DOUBLE_CHECK", payTo, cashDeposit: deposit({ cashExpected: 115, missing: 115 }), orders: [cashOrder] });
+  const html = render(data);
+  assert.match(html, /Cobraste S\/ 115\.00 · depositaste S\/ 0\.00/);
+  assert.match(html, /Falta S\/ 115\.00/);
+  assert.match(html, /Subir comprobante del depósito/);
+  const sheet = renderToStaticMarkup(React.createElement(closeDaySheet.default, {
+    link: data, onClose: () => {}, onSubmit: async () => ({ ok: true }), onDeposit: () => {},
+  }));
+  assert.match(sheet, /Falta depositar S\/ 115\.00/);
+  assert.doesNotMatch(sheet, /close-cash/, "el efectivo ya no se declara a mano");
+  assert.match(sheet, /disabled=""[^>]*>[^<]*<svg[^>]*lucide-flag/);
+  const done = link({ reviewMode: "DOUBLE_CHECK", cashDeposit: deposit({ cashExpected: 115, deposited: 115, missing: 0,
+    deposits: [{ id: "d-1", amount: 115, method: "YAPE", status: "PENDING", createdAt: "2026-12-07T20:00:00Z", reviewReason: null }] }), orders: [cashOrder] });
+  const okSheet = renderToStaticMarkup(React.createElement(closeDaySheet.default, { link: done, onClose: () => {}, onSubmit: async () => ({ ok: true }) }));
+  assert.doesNotMatch(okSheet, /disabled=""[^>]*>[^<]*<svg[^>]*lucide-flag/);
+  assert.match(render(done), /Por validar/);
+});
+
+test("entrega validada: link cerrado o vencido aún pide el comprobante; anulado no", () => {
+  const closing = { closedBy: "SYSTEM", closedAt: "2026-12-07T23:00:00Z", delivered: 1, failed: 0, pending: 0, cashExpected: 115, cashDeclared: null };
+  const expired = render(link({ active: false, status: "EXPIRED", orders: [], closing, reviewMode: "DOUBLE_CHECK", payTo,
+    cashDeposit: deposit({ cashExpected: 115, missing: 115 }) }));
+  assert.match(expired, /El link venció/);
+  assert.match(expired, /Subir comprobante del depósito/);
+  const cancelled = render(link({ active: false, status: "CANCELLED", orders: [], closing, reviewMode: "DOUBLE_CHECK",
+    cashDeposit: deposit({ cashExpected: 115, missing: 115 }) }));
+  assert.doesNotMatch(cancelled, /Subir comprobante/);
+});
+
+test("entrega validada: hoja del depósito con medios de pago, monto y foto obligatoria", () => {
+  const html = renderToStaticMarkup(React.createElement(depositSheet.default, {
+    summary: deposit({ cashExpected: 115, missing: 115 }), payTo, onClose: () => {}, onSubmit: async () => ({ ok: true }), onDone: () => {},
+  }));
+  for (const text of ["Comprobante del depósito", "Deposita a la tienda", "Yape tienda", "Monto depositado", "value=\"115\"", "deposit-photo"]) {
+    assert.match(html, new RegExp(text));
+  }
+  assert.match(html, /disabled=""[^>]*>Enviar comprobante/, "sin foto ni medio no se envía");
+});
+
+test("entrega validada: los datos de la foto viajan con ella (hora del celular y ubicación)", () => {
+  const blob = new Blob(["x"], { type: "image/jpeg" });
+  assert.deepEqual({ ...photoMeta.photoMetaFields(blob) }, {});
+  photoMeta.rememberPhotoMeta(blob, { takenAt: "2026-12-07T19:30:00.000Z", latitude: -12.1, longitude: -77.03, accuracy: 14.6 });
+  assert.deepEqual({ ...photoMeta.photoMetaFields(blob) },
+    { takenAt: "2026-12-07T19:30:00.000Z", latitude: "-12.1", longitude: "-77.03", accuracy: "15" });
+  const noGps = new Blob(["y"]);
+  photoMeta.rememberPhotoMeta(noGps, { takenAt: null, latitude: null, longitude: null, accuracy: null });
+  assert.deepEqual({ ...photoMeta.photoMetaFields(noGps) }, {});
 });

@@ -44,6 +44,8 @@ interface CloseDaySheetProps {
   link: RepartidorLink;
   onClose: () => void;
   onSubmit: (input: RepartidorCloseInput) => Promise<CodeResult<unknown>>;
+  /** Entrega validada: abre la hoja para subir el comprobante del depósito que falta. */
+  onDeposit?: () => void;
 }
 
 function Row({ label, value, strong = false }: { label: string; value: string; strong?: boolean }) {
@@ -57,18 +59,26 @@ function Row({ label, value, strong = false }: { label: string; value: string; s
 
 // Parte 5: «Finalizar ruta y cerrar el día». Resume el día, pide cuánto efectivo entrega (si cobró en efectivo) y una
 // nota si no cuadra, y que confirme que los pedidos sin entregar vuelven con él. Solo con señal.
-export default function CloseDaySheet({ link, onClose, onSubmit }: CloseDaySheetProps) {
+export default function CloseDaySheet({ link, onClose, onSubmit, onDeposit }: CloseDaySheetProps) {
   const summary = closeDaySummary(link);
+  // Entrega validada: el efectivo no se «declara»; se rinde con comprobantes de depósito. El servidor toma lo depositado
+  // y no deja cerrar mientras falte (esta hoja solo lo avisa antes).
+  const deposit = link.reviewMode ? (link.cashDeposit ?? null) : null;
+  const byDeposit = deposit !== null && (deposit.cashExpected > 0 || deposit.deposits.length > 0);
+  const missingDeposit = byDeposit ? deposit.missing : 0;
   const [cashText, setCashText] = useState(summary.cashExpected !== null && summary.hasCash ? summary.cashExpected.toFixed(2) : "");
   const [note, setNote] = useState("");
   const [confirmPending, setConfirmPending] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const cash = summary.hasCash ? parseCash(cashText) : null;
+  const cash = summary.hasCash && !byDeposit ? parseCash(cashText) : null;
   const difference = cash !== null && summary.cashExpected !== null ? Math.round((cash - summary.cashExpected) * 100) / 100 : null;
   const mismatch = difference !== null && Math.abs(difference) > 0.005;
-  const cashProblem = summary.hasCash && cash === null ? "Escribe cuánto efectivo entregas a la tienda." : null;
+  const cashProblem =
+    byDeposit ? (missingDeposit > 0.005 ? `Falta el comprobante de ${money(missingDeposit)} de efectivo.` : null)
+    : summary.hasCash && cash === null ? "Escribe cuánto efectivo entregas a la tienda."
+    : null;
   const noteProblem = mismatch && note.trim().length < 3 ? "El efectivo no cuadra. Cuenta brevemente qué pasó." : null;
   const canSend = !busy && !cashProblem && !noteProblem && (summary.pending === 0 || confirmPending);
 
@@ -108,7 +118,25 @@ export default function CloseDaySheet({ link, onClose, onSubmit }: CloseDaySheet
           {summary.hasCash && summary.cashExpected !== null && <Row label="Efectivo cobrado" value={money(summary.cashExpected)} strong />}
         </div>
 
-        {summary.hasCash && (
+        {byDeposit && deposit && (
+          <div data-testid="close-deposit" className={`mb-4 rounded-lg px-3 py-3 text-sm ${missingDeposit > 0.005 ? "bg-red-50 text-red-700" : "bg-[#C0DDDE] text-[#027778]"}`}>
+            <p className="font-semibold">
+              Efectivo cobrado {money(deposit.cashExpected)} · depositado {money(deposit.deposited)}
+            </p>
+            <p className="mt-0.5 text-xs">
+              {missingDeposit > 0.005
+                ? `Falta depositar ${money(missingDeposit)}. Yapea o deposita a la tienda y sube la foto del comprobante para poder cerrar.`
+                : "Tus comprobantes quedan por validar en la tienda."}
+            </p>
+            {missingDeposit > 0.005 && onDeposit && (
+              <button type="button" onClick={onDeposit} className="mt-2 w-full rounded-lg bg-[#4C2FB5] px-3 py-2 text-sm font-semibold text-white">
+                Subir comprobante del depósito
+              </button>
+            )}
+          </div>
+        )}
+
+        {summary.hasCash && !byDeposit && (
           <>
             <label htmlFor="close-cash" className="mb-2 block text-[11px] font-semibold uppercase tracking-wider text-[#6B7280]">
               Efectivo que entregas a la tienda

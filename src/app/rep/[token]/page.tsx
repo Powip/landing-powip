@@ -1,17 +1,18 @@
 "use client";
 
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { useParams } from "next/navigation";
 import { AlertCircle, ArrowRight, CheckCircle2, CloudOff, Flag, Link2, Truck, X } from "lucide-react";
 import CloseDaySheet from "@/components/repartidor/CloseDaySheet";
 import CodeSheet from "@/components/repartidor/CodeSheet";
 import ReleasedSheet from "@/components/repartidor/ReleasedSheet";
 import CollectSheet from "@/components/repartidor/CollectSheet";
+import DepositSheet, { DepositSummaryCard } from "@/components/repartidor/DepositSheet";
 import FailedSheet from "@/components/repartidor/FailedSheet";
 import OrderCard from "@/components/repartidor/OrderCard";
 import OrderDetail from "@/components/repartidor/OrderDetail";
 import { expiryLabel, money, timeLabel, todayLabel, UNAVAILABLE_REASON } from "@/components/repartidor/format";
-import type { RepartidorClosing } from "@/components/repartidor/types";
+import type { RepartidorCashDeposit, RepartidorClosing, RepartidorPayTo } from "@/components/repartidor/types";
 import { NOT_FOUND, useRepPortal } from "@/components/repartidor/useRepPortal";
 
 function Unavailable({ message }: { message: string }) {
@@ -40,7 +41,16 @@ const CLOSED_TEXT: Record<RepartidorClosing["closedBy"], string> = {
 };
 
 // Parte 5: pantalla final del link cerrado (mockup: «🏁 ¡Ruta completada!»). Solo cifras, sin datos de clientes.
-function Completed({ closing, businessName }: { closing: RepartidorClosing; businessName: string | null }) {
+function Completed({
+  closing,
+  businessName,
+  depositSlot = null,
+}: {
+  closing: RepartidorClosing;
+  businessName: string | null;
+  /** Entrega validada: efectivo que aún falta rendir con comprobante, aunque el link ya esté cerrado o vencido. */
+  depositSlot?: ReactNode;
+}) {
   const rows: Array<[string, string]> = [
     ["No entregados", String(closing.failed)],
     ["Volvieron a la tienda", String(closing.pending)],
@@ -64,6 +74,7 @@ function Completed({ closing, businessName }: { closing: RepartidorClosing; busi
             </div>
           ))}
         </div>
+        {depositSlot && <div className="mb-5 text-left">{depositSlot}</div>}
         <p className="mx-auto mb-5 max-w-[280px] text-xs leading-relaxed text-white/50">{CLOSED_TEXT[closing.closedBy]}</p>
         <p className="text-xs font-semibold text-white/50">{businessName ? `${businessName} · Powip` : "Powip"}</p>
       </div>
@@ -90,6 +101,7 @@ export default function RepartidorPage() {
   const [collecting, setCollecting] = useState<{ orderId: string; kind: "VOUCHER" | "CASH" } | null>(null);
   const [confirmed, setConfirmed] = useState<{ orderNumber: string; customerName: string } | null>(null);
   const [closingDay, setClosingDay] = useState(false);
+  const [depositing, setDepositing] = useState(false);
 
   if (loading) {
     return (
@@ -103,7 +115,40 @@ export default function RepartidorPage() {
   }
 
   if (error || !data) return <Unavailable message={error || NOT_FOUND} />;
-  if (!data.active && data.closing) return <Completed closing={data.closing} businessName={data.businessName} />;
+
+  // Entrega validada (solo links con revisión de la tienda): efectivo a rendir con comprobante y medios de pago del negocio.
+  const reviewMode = Boolean(data.reviewMode);
+  const payTo: RepartidorPayTo | null = reviewMode ? (data.payTo ?? null) : null;
+  const cashDeposit: RepartidorCashDeposit | null = reviewMode ? (data.cashDeposit ?? null) : null;
+  const depositSheet = depositing && cashDeposit && (
+    <DepositSheet
+      summary={cashDeposit}
+      payTo={payTo}
+      onClose={() => setDepositing(false)}
+      onSubmit={portal.deposit}
+      onDone={(message) => {
+        setDepositing(false);
+        setNotice(message || "Comprobante enviado · la tienda lo valida.");
+      }}
+    />
+  );
+  // Un link anulado ya no recibe comprobantes; uno cerrado o vencido sí (el efectivo sigue en manos del repartidor).
+  const depositCard = (canUpload: boolean) =>
+    cashDeposit && <DepositSummaryCard summary={cashDeposit} onUpload={canUpload ? () => setDepositing(true) : null} />;
+
+  if (!data.active && data.closing) {
+    return (
+      <>
+        <Completed closing={data.closing} businessName={data.businessName} depositSlot={depositCard(data.status !== "CANCELLED")} />
+        {notice && (
+          <p role="status" className="fixed inset-x-0 bottom-0 bg-[#C0DDDE] px-4 py-3 text-center text-xs font-semibold text-[#027778]">
+            {notice}
+          </p>
+        )}
+        {depositSheet}
+      </>
+    );
+  }
   if (!data.active) return <Unavailable message={data.status === "ACTIVE" ? NOT_FOUND : UNAVAILABLE_REASON[data.status]} />;
 
   const total = data.orders.length;
@@ -177,6 +222,7 @@ export default function RepartidorPage() {
   const codeSheet = codingOrder && (
     <CodeSheet
       order={codingOrder}
+      withLocation={reviewMode}
       onClose={() => setCodingId(null)}
       onSubmit={(codigo, photo) => portal.validateCode(codingOrder, codigo, photo)}
       onDelivered={() => showConfirmed(codingOrder)}
@@ -186,6 +232,7 @@ export default function RepartidorPage() {
   const releasedSheet = releasingOrder && (
     <ReleasedSheet
       order={releasingOrder}
+      withLocation={reviewMode}
       onClose={() => setReleasingId(null)}
       onSubmit={(photo) => portal.deliverReleased(releasingOrder, photo)}
       onDelivered={() => {
@@ -199,6 +246,8 @@ export default function RepartidorPage() {
     <CollectSheet
       order={collectingOrder}
       kind={collecting.kind}
+      payTo={payTo}
+      withLocation={reviewMode}
       onClose={() => setCollecting(null)}
       onSubmit={(input) => portal.collect(collectingOrder, input)}
       onDone={(result) => {
@@ -267,6 +316,8 @@ export default function RepartidorPage() {
             return toOutcome(result);
           }}
           onDeliverReleased={() => setReleasingId(openOrder.orderId)}
+          reviewMode={reviewMode}
+          payTo={payTo}
         />
         {sheet}
         {codeSheet}
@@ -321,6 +372,7 @@ export default function RepartidorPage() {
                 key={order.orderId}
                 order={order}
                 showCollectAmount={data.config.showCollectAmount}
+                reviewMode={reviewMode}
                 onOpen={() => {
                   setNotice(null);
                   setOpenId(order.orderId);
@@ -329,6 +381,8 @@ export default function RepartidorPage() {
             ))}
           </div>
         )}
+
+        {cashDeposit && <div className="px-4 pt-4">{depositCard(true)}</div>}
 
         {/* Como el mockup: aparece cuando ya hubo una entrega o un intento; cerrar exige señal y la cola vacía. */}
         {delivered + failed > 0 && (
@@ -353,7 +407,22 @@ export default function RepartidorPage() {
           </div>
         )}
       </div>
-      {closingDay && <CloseDaySheet link={data} onClose={() => setClosingDay(false)} onSubmit={portal.closeDay} />}
+      {closingDay && (
+        <CloseDaySheet
+          link={data}
+          onClose={() => setClosingDay(false)}
+          onSubmit={portal.closeDay}
+          onDeposit={
+            cashDeposit
+              ? () => {
+                  setClosingDay(false);
+                  setDepositing(true);
+                }
+              : undefined
+          }
+        />
+      )}
+      {depositSheet}
     </div>
   );
 }

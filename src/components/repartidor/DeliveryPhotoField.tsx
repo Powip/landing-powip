@@ -3,15 +3,18 @@
 import { useEffect, useMemo, useState } from "react";
 import { Camera } from "lucide-react";
 import { compressPhoto } from "./actions";
+import { readPhotoMeta, rememberPhotoMeta } from "./photoMeta";
 
 interface DeliveryPhotoFieldProps {
   photo: Blob | null;
   onChange: (photo: Blob | null) => void;
   disabled?: boolean;
+  /** Entrega validada: guarda también la ubicación del celular al tomar la foto (pide permiso de GPS). */
+  withLocation?: boolean;
 }
 
 // Foto obligatoria de la entrega: sin ella el repartidor no puede confirmar (la tienda la ve como evidencia).
-export default function DeliveryPhotoField({ photo, onChange, disabled }: DeliveryPhotoFieldProps) {
+export default function DeliveryPhotoField({ photo, onChange, disabled, withLocation = false }: DeliveryPhotoFieldProps) {
   const [error, setError] = useState<string | null>(null);
   const preview = useMemo(() => (photo ? URL.createObjectURL(photo) : null), [photo]);
 
@@ -24,7 +27,9 @@ export default function DeliveryPhotoField({ photo, onChange, disabled }: Delive
     if (!file) return;
     setError(null);
     try {
-      onChange(await compressPhoto(file));
+      // La hora del archivo va siempre; la ubicación solo en links con revisión de la tienda.
+      const [compressed, meta] = await Promise.all([compressPhoto(file), readPhotoMeta(file, withLocation)]);
+      onChange(rememberPhotoMeta(compressed, meta));
     } catch (problem) {
       setError((problem as Error).message);
     }
@@ -53,6 +58,9 @@ export default function DeliveryPhotoField({ photo, onChange, disabled }: Delive
       {preview && (
         // eslint-disable-next-line @next/next/no-img-element -- vista previa local (blob:)
         <img src={preview} alt="Foto de la entrega" className="mt-3 max-h-40 w-full rounded-lg object-cover" />
+      )}
+      {withLocation && (
+        <p className="mt-2 text-xs text-[#6B7280]">Usa la cámara en el lugar de la entrega. Se guarda la hora y tu ubicación.</p>
       )}
       {error && <p className="mt-2 rounded-lg bg-red-50 px-3 py-2 text-sm font-medium text-red-700">{error}</p>}
     </div>

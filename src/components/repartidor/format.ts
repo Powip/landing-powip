@@ -1,4 +1,4 @@
-import type { RepartidorFailureReason, RepartidorLinkStatus, RepartidorPaymentType } from "./types";
+import type { RepartidorFailureReason, RepartidorLinkStatus, RepartidorOrderFailure, RepartidorPaymentType } from "./types";
 
 const LIMA = "America/Lima";
 
@@ -46,8 +46,16 @@ export const FAILURE_REASONS: Array<{ value: RepartidorFailureReason; label: str
   { value: "OTRO", label: "Otro motivo" },
 ];
 
-export function failureReasonLabel(reason: RepartidorFailureReason | null): string {
+export function failureReasonLabel(reason: RepartidorOrderFailure | null): string {
+  // Entrega validada: la tienda revisó la entrega y no la dio por buena; el pedido vuelve a la ruta.
+  if (reason === "STORE_REJECTED") return "La tienda marcó la entrega como no conforme";
   return FAILURE_REASONS.find((item) => item.value === reason)?.label ?? "Sin motivo";
+}
+
+/** Entrega validada: Google Maps con la dirección escrita, cuando el pedido no trae link ni coordenadas. */
+export function mapsSearchHref(address: string): string | null {
+  const query = address.trim();
+  return query ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}` : null;
 }
 
 /** «14:32» en hora de Lima. */

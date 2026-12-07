@@ -29,6 +29,9 @@ function load(filename, dependencies) {
 const state = load("../src/components/rastreo/clientState.ts", {});
 const codes = load("../src/components/rastreo/deliveryCode.ts", {});
 const amounts = load("../src/components/rastreo/amounts.ts", {});
+const receiptConfirm = load("../src/components/rastreo/ReceiptConfirm.tsx", {
+  react: { ...React, useState: (initial) => [initial, () => {}] },
+});
 let resource;
 let pollingOptions;
 let searchQuery = "";
@@ -49,6 +52,7 @@ const page = load("../src/app/rastreo/[orderNumber]/page.tsx", {
   "@/components/rastreo/amounts": amounts,
   "@/components/rastreo/AgencyPicker": { default: emptyComponent, __esModule: true },
   "@/components/rastreo/YapePanel": { default: emptyComponent, __esModule: true },
+  "@/components/rastreo/ReceiptConfirm": receiptConfirm,
   "@/components/rastreo/UpsellList": { default: emptyComponent, __esModule: true },
   "@/components/rastreo/RecompraFlow": { default: () => React.createElement("i", null, "RECOMPRA-FLOW"), __esModule: true },
   "@/lib/usePollingResource": { usePollingResource: (options) => {
@@ -340,4 +344,31 @@ test("recompra is only requested when the backend advertises it", () => {
   const delivered = { status: "ENTREGADO" };
   assert.doesNotMatch(render(fixture(delivered)), /RECOMPRA-FLOW/);
   assert.match(render(fixture({ ...delivered, paymentCapabilities: { recompra: true } })), /RECOMPRA-FLOW/);
+});
+
+// Entrega validada: «Recibí» solo con la llave del link o los últimos 4 dígitos del celular.
+test("«Recibí»: con la llave del link basta un toque; sin llave pide los 4 dígitos", () => {
+  const data = fixture({ receiptConfirmation: { available: true, confirmedAt: null } });
+  const withKey = render(data, null, "k=PRIVATE-KEY");
+  assert.match(withKey, /Recibí mi pedido/);
+  assert.doesNotMatch(withKey, /Últimos 4 dígitos de tu celular/);
+  assert.doesNotMatch(withKey, /Confirmar que recibí mi pedido/, "no se duplica con el botón anterior");
+  const noKey = render(data);
+  assert.match(noKey, /Últimos 4 dígitos de tu celular/);
+  assert.match(noKey, /disabled=""[^>]*>✓ Recibí mi pedido/, "sin dígitos no se envía");
+});
+
+test("«Recibí»: ya confirmado muestra la hora; sin entrega validada no cambia nada", () => {
+  const done = render(fixture({ receiptConfirmation: { available: false, confirmedAt: "2026-12-07T19:40:00.000Z" } }), null, "k=X");
+  assert.match(done, /Confirmaste que recibiste tu pedido/);
+  assert.doesNotMatch(done, /Recibí mi pedido/);
+  const legacy = render(fixture());
+  assert.doesNotMatch(legacy, /receipt-confirm/);
+});
+
+test("«Recibí»: cuerpo con k o p, nunca vacío", () => {
+  assert.deepEqual({ ...receiptConfirm.receiptBody("KEY", "") }, { k: "KEY" });
+  assert.deepEqual({ ...receiptConfirm.receiptBody("", "5678") }, { p: "5678" });
+  assert.equal(receiptConfirm.receiptBody("", "56"), null);
+  assert.equal(receiptConfirm.receiptBody("", ""), null);
 });

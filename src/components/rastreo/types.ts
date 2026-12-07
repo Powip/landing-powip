@@ -57,6 +57,11 @@ export interface TrackingData {
   } | null;
   // Monto pagado con Mercado Pago que la tienda aún no valida (no cuenta como pagado).
   mercadoPagoInReview?: number | null;
+  /**
+   * Entrega validada: solo llega si el pedido va en un link de repartidor con revisión de la tienda.
+   * available = se puede confirmar «Recibí»; confirmedAt = el cliente ya lo confirmó.
+   */
+  receiptConfirmation?: { available: boolean; confirmedAt: string | null } | null;
   shippingInfo?: {
     shippingKey?: string | null;
     /** true = pedido pagado con clave oculta porque el link no trae token; se libera con los últimos 4 dígitos del celular. */

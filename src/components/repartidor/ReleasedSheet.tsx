@@ -11,10 +11,12 @@ interface ReleasedSheetProps {
   onClose: () => void;
   onSubmit: (photo: Blob) => Promise<CodeResult<RepartidorDelivered>>;
   onDelivered: (result: RepartidorDelivered) => void;
+  /** Entrega validada: guarda la ubicación del celular junto a la foto. */
+  withLocation?: boolean;
 }
 
 // «Entregar (liberado por la tienda)»: sin código, pero con la misma foto obligatoria de la entrega.
-export default function ReleasedSheet({ order, onClose, onSubmit, onDelivered }: ReleasedSheetProps) {
+export default function ReleasedSheet({ order, onClose, onSubmit, onDelivered, withLocation = false }: ReleasedSheetProps) {
   const [photo, setPhoto] = useState<Blob | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -44,7 +46,7 @@ export default function ReleasedSheet({ order, onClose, onSubmit, onDelivered }:
           </button>
         </div>
 
-        <DeliveryPhotoField photo={photo} onChange={setPhoto} disabled={saving} />
+        <DeliveryPhotoField photo={photo} onChange={setPhoto} disabled={saving} withLocation={withLocation} />
 
         {error && (
           <p role="alert" className="mb-3 rounded-lg bg-red-50 px-3 py-2 text-sm font-medium text-red-700">

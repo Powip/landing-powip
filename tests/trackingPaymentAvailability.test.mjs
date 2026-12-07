@@ -120,6 +120,7 @@ function harness(data) {
     "@/components/rastreo/amounts": amounts,
     "@/components/rastreo/AgencyPicker": { default: emptyComponent, __esModule: true },
     "@/components/rastreo/YapePanel": { default: emptyComponent, __esModule: true },
+    "@/components/rastreo/ReceiptConfirm": { default: emptyComponent, receiptBody: () => null, __esModule: true },
     "@/components/rastreo/UpsellList": { default: emptyComponent, __esModule: true },
     "@/components/rastreo/RecompraFlow": { default: emptyComponent, __esModule: true },
     "@/lib/usePollingResource": { usePollingResource: () => resource },
