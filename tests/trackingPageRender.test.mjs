@@ -28,6 +28,7 @@ function load(filename, dependencies) {
 
 const state = load("../src/components/rastreo/clientState.ts", {});
 const codes = load("../src/components/rastreo/deliveryCode.ts", {});
+const amounts = load("../src/components/rastreo/amounts.ts", {});
 let resource;
 let pollingOptions;
 let searchQuery = "";
@@ -45,6 +46,7 @@ const page = load("../src/app/rastreo/[orderNumber]/page.tsx", {
   },
   "@/components/rastreo/clientState": state,
   "@/components/rastreo/deliveryCode": codes,
+  "@/components/rastreo/amounts": amounts,
   "@/components/rastreo/AgencyPicker": { default: emptyComponent, __esModule: true },
   "@/components/rastreo/YapePanel": { default: emptyComponent, __esModule: true },
   "@/components/rastreo/UpsellList": { default: emptyComponent, __esModule: true },
@@ -140,7 +142,7 @@ test("a used private code tells the order was delivered", () => {
 
 test("without k the page points to the WhatsApp link and shows no code", () => {
   const html = render(fixture({ shippingInfo: null, hasDeliveryCode: true }));
-  assert.match(html, /Tu código de entrega está en el link que te enviamos por WhatsApp/);
+  assert.match(html, /Tu código para el repartidor está en el link que te enviamos por WhatsApp/);
   assert.doesNotMatch(html, /Tu código de entrega<|0427/);
 });
 
@@ -272,4 +274,50 @@ test("a Mercado Pago payment awaiting the store hides checkout and shows it in v
   }));
   assert.match(html, /Pago de S\/ 40\.00 en validación por la tienda/);
   assert.doesNotMatch(html, /Pagar S\/ 40\.00 con/);
+});
+
+// Casos reales del rastreo: ORD-159373 (envío y pagos por validar) y ORD-162830 (descuentos por línea).
+const item = (over) => ({ productName: "Producto", quantity: 1, unitPrice: 99, subtotal: 99, ...over });
+
+test("shipping is broken down so the total adds up", () => {
+  const html = render(fixture({
+    status: "PREPARADO", shippingInfo: null, items: [item()],
+    totals: { grandTotal: 109, totalPaid: 0, pendingAmount: 109, shippingTotal: 10 },
+  }));
+  assert.match(html, /Productos<\/span><span>S\/ 99\.00/);
+  assert.match(html, /Envío<\/span><span>S\/ 10\.00/);
+});
+
+test("line discounts are visible", () => {
+  const html = render(fixture({ items: [
+    item({ quantity: 3, unitPrice: 118, subtotal: 198.99, discount: 155.01 }),
+    item({ unitPrice: 39, subtotal: 0, discount: 39 }),
+  ] }));
+  assert.match(html, /Descuento: - S\/ 155\.01/);
+  assert.match(html, /Descuento: - S\/ 39\.00/);
+});
+
+test("payments awaiting validation are discounted from the debt and keep the key locked", () => {
+  const html = render(fixture({
+    status: "PREPARADO", paymentCapabilities: { mercadoPago: true },
+    totals: { grandTotal: 109, totalPaid: 0, pendingAmount: 109, inReview: 30 },
+  }));
+  assert.match(html, /Pago en revisión: S\/ 30\.00/);
+  assert.match(html, /Saldo contraentrega<\/p><p[^>]*>S\/ 79\.00/);
+  assert.match(html, /Código de entrega bloqueado/);
+  assert.doesNotMatch(html, /TEST-SHIPPING-SECRET|con<span|Pago en línea no disponible/);
+});
+
+test("with the whole balance in review there is no debt nor payment offer", () => {
+  const html = render(fixture({
+    status: "PREPARADO", shippingInfo: null, paymentCapabilities: { mercadoPago: true },
+    totals: { grandTotal: 109, totalPaid: 0, pendingAmount: 109, inReview: 109 },
+  }));
+  assert.match(html, /Pago en revisión: S\/ 109\.00/);
+  assert.doesNotMatch(html, /Saldo contraentrega|Pendiente de pago|mercadopago|Pago en línea no disponible|destrucción/);
+});
+
+test("a delivered order never points to a courier code", () => {
+  const html = render(fixture({ status: "ENTREGADO", hasDeliveryCode: true }));
+  assert.doesNotMatch(html, /link que te enviamos por WhatsApp/);
 });

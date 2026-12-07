@@ -3,6 +3,8 @@ export interface TrackingItem {
   quantity: number;
   unitPrice: number;
   subtotal: number;
+  /** Descuento ya restado en subtotal; solo si hay. */
+  discount?: number;
   attributes?: Record<string, unknown>;
 }
 
@@ -32,6 +34,10 @@ export interface TrackingData {
     grandTotal: number;
     totalPaid: number;
     pendingAmount: number;
+    /** Pagos registrados que la tienda aún no valida (parte de pendingAmount). */
+    inReview?: number;
+    /** Envío incluido en grandTotal. */
+    shippingTotal?: number;
   };
   timeline: TrackingTimeline[];
   shipping?: {
