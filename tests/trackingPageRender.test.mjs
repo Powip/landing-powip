@@ -50,7 +50,7 @@ const page = load("../src/app/rastreo/[orderNumber]/page.tsx", {
   "@/components/rastreo/AgencyPicker": { default: emptyComponent, __esModule: true },
   "@/components/rastreo/YapePanel": { default: emptyComponent, __esModule: true },
   "@/components/rastreo/UpsellList": { default: emptyComponent, __esModule: true },
-  "@/components/rastreo/RecompraFlow": { default: emptyComponent, __esModule: true },
+  "@/components/rastreo/RecompraFlow": { default: () => React.createElement("i", null, "RECOMPRA-FLOW"), __esModule: true },
   "@/lib/usePollingResource": { usePollingResource: (options) => {
     pollingOptions = options;
     return resource;
@@ -329,4 +329,15 @@ test("shipping card hides the shipping code while the key is blocked", () => {
   assert.match(blocked, /Código de envío.*Se habilita cuando el pago total esté confirmado/);
   const paid = render(fixture({ shippingInfo, totals: { grandTotal: 65, totalPaid: 65, pendingAmount: 0 } }));
   assert.match(paid, /TEST-SHIP-CODE/);
+});
+
+test("shipping card announces a code the API withheld", () => {
+  const html = render(fixture({ shippingInfo: { shippingCode: null, shippingCodeLocked: true } }));
+  assert.match(html, /Código de envío.*Se habilita cuando el pago total esté confirmado/);
+});
+
+test("recompra is only requested when the backend advertises it", () => {
+  const delivered = { status: "ENTREGADO" };
+  assert.doesNotMatch(render(fixture(delivered)), /RECOMPRA-FLOW/);
+  assert.match(render(fixture({ ...delivered, paymentCapabilities: { recompra: true } })), /RECOMPRA-FLOW/);
 });
