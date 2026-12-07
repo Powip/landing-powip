@@ -326,18 +326,10 @@ test("a delivered order never points to a courier code", () => {
   assert.doesNotMatch(html, /link que te enviamos por WhatsApp/);
 });
 
-test("shipping card hides the shipping code while the key is blocked", () => {
-  const shippingInfo = { shippingCode: "TEST-SHIP-CODE" };
-  const blocked = render(fixture({ shippingInfo }));
-  assert.doesNotMatch(blocked, /TEST-SHIP-CODE/);
-  assert.match(blocked, /Código de envío.*Se habilita cuando el pago total esté confirmado/);
-  const paid = render(fixture({ shippingInfo, totals: { grandTotal: 65, totalPaid: 65, pendingAmount: 0 } }));
-  assert.match(paid, /TEST-SHIP-CODE/);
-});
-
-test("shipping card announces a code the API withheld", () => {
-  const html = render(fixture({ shippingInfo: { shippingCode: null, shippingCodeLocked: true } }));
-  assert.match(html, /Código de envío.*Se habilita cuando el pago total esté confirmado/);
+test("shipping card shows the shipping code even while the key is blocked", () => {
+  const html = render(fixture({ shippingInfo: { shippingCode: "TEST-SHIP-CODE" } }));
+  assert.match(html, /Código de envío.*TEST-SHIP-CODE/);
+  assert.match(html, /Clave de envío bloqueada/);
 });
 
 test("recompra is only requested when the backend advertises it", () => {

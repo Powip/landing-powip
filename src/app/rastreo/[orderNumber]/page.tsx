@@ -580,16 +580,12 @@ export default function RastreoPage() {
               )}
 
               {/* Código */}
-              {(data.shippingInfo.shippingCode || data.shippingInfo.shippingCodeLocked) && (
+              {data.shippingInfo.shippingCode && (
                 <div className="bg-white/5 rounded-2xl p-4">
                   <p className="text-white/50 text-xs mb-1">Código de envío</p>
-                  {deliveryCodeBlocked || data.shippingInfo.shippingCodeLocked ? (
-                    <p className="text-amber-200 text-sm font-medium">Se habilita cuando el pago total esté confirmado.</p>
-                  ) : (
-                    <p className="text-white font-mono font-bold text-lg">
-                      {data.shippingInfo.shippingCode}
-                    </p>
-                  )}
+                  <p className="text-white font-mono font-bold text-lg">
+                    {data.shippingInfo.shippingCode}
+                  </p>
                 </div>
               )}
 
