@@ -25,6 +25,8 @@ export interface QueuedFailed {
   note: string | null;
   /** Foto ya comprimida, como data URL (se pierde si no cabe en el almacenamiento). */
   photo: string | null;
+  /** Entrega validada: hora y ubicación de la foto (`photoMetaFields`). */
+  meta?: Record<string, string>;
   createdAt: string;
 }
 
@@ -40,6 +42,8 @@ export interface QueuedCollect {
   amount: number | null;
   /** Foto del voucher, como data URL. Sin ella el servidor rechaza el voucher y se avisa. */
   photo: string | null;
+  /** Entrega validada: hora y ubicación de la foto (`photoMetaFields`). */
+  meta?: Record<string, string>;
   createdAt: string;
 }
 

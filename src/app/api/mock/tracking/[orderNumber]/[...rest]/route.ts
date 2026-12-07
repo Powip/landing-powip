@@ -54,10 +54,14 @@ export async function POST(
     return NextResponse.json({ initPoint: `/rastreo/${base}-pagado` });
   }
 
+  // Entrega validada: igual que ms-ventas, responde la hora de la confirmación.
+  if (path === "confirmar-recepcion") {
+    return NextResponse.json({ confirmed: true, confirmedAt: new Date().toISOString() });
+  }
+
   if (
     path === "entrega" ||
     path === "yape/comprobante" ||
-    path === "confirmar-recepcion" ||
     path === "upsell"
   ) {
     return NextResponse.json({ ok: true });

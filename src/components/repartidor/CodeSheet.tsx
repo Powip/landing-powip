@@ -13,6 +13,8 @@ interface CodeSheetProps {
   onClose: () => void;
   onSubmit: (codigo: string, photo: Blob) => Promise<CodeResult<RepartidorDelivered>>;
   onDelivered: (result: RepartidorDelivered) => void;
+  /** Entrega validada: guarda la ubicación del celular junto a la foto. */
+  withLocation?: boolean;
 }
 
 /** Deja solo dígitos y como máximo 4 (sirve para pegar «7 2 8 4» o el código desde un SMS). */
@@ -22,7 +24,7 @@ export function onlyDigits(value: string): string {
 
 // Parte 3: el repartidor escribe el código que le dicta el cliente. 4 casillas numéricas: el foco avanza solo y
 // al completar los 4 dígitos se valida en el servidor. El servidor cuenta los intentos (5 errores bloquean).
-export default function CodeSheet({ order, onClose, onSubmit, onDelivered }: CodeSheetProps) {
+export default function CodeSheet({ order, onClose, onSubmit, onDelivered, withLocation = false }: CodeSheetProps) {
   const [digits, setDigits] = useState<string[]>(() => Array(LENGTH).fill(""));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -89,7 +91,7 @@ export default function CodeSheet({ order, onClose, onSubmit, onDelivered }: Cod
           <span>Toma la foto de la entrega y pide al cliente su código de 4 dígitos cuando ya tenga el pedido en sus manos.</span>
         </div>
 
-        <DeliveryPhotoField photo={photo} onChange={setPhoto} disabled={saving} />
+        <DeliveryPhotoField photo={photo} onChange={setPhoto} disabled={saving} withLocation={withLocation} />
 
         <div className="mb-4 flex justify-center gap-3" data-testid="code-inputs">
           {digits.map((digit, index) => (

@@ -16,7 +16,8 @@ interface FailedSheetProps {
 
 // «No pude entregar» (parte 2): motivo, nota y foto opcional. El pedido sigue en la ruta; la tienda decide al cierre.
 export default function FailedSheet({ order, onClose, onSubmit, onDone }: FailedSheetProps) {
-  const [reason, setReason] = useState<RepartidorFailureReason | null>(order.failureReason);
+  // «No conforme» lo pone la tienda: el repartidor elige su propio motivo desde cero.
+  const [reason, setReason] = useState<RepartidorFailureReason | null>(order.failureReason === "STORE_REJECTED" ? null : order.failureReason);
   const [note, setNote] = useState(order.failureNote ?? "");
   const [photo, setPhoto] = useState<Blob | null>(null);
   const [preview, setPreview] = useState<string | null>(null);

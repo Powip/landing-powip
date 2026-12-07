@@ -8,6 +8,11 @@ export type RepartidorOrderStatus = "ASSIGNED" | "DELIVERED" | "FAILED";
 export type RepartidorLinkStatus = "ACTIVE" | "CLOSED" | "CANCELLED" | "EXPIRED";
 /** Motivos de «No pude entregar» (mismos valores que ms-ventas). */
 export type RepartidorFailureReason = "NO_CONTESTA" | "DIRECCION_ERRADA" | "RECHAZO" | "REPROGRAMAR" | "OTRO";
+/** Entrega validada: la tienda marcó la entrega como no conforme (el pedido vuelve a la ruta). No lo elige el repartidor. */
+export type RepartidorOrderFailure = RepartidorFailureReason | "STORE_REJECTED";
+/** Entrega validada: DOUBLE_CHECK = la tienda revisa cada entrega; DIRECT = queda entregada al instante. */
+export type RepartidorReviewMode = "DIRECT" | "DOUBLE_CHECK";
+export type RepartidorReviewStatus = "PENDING" | "APPROVED" | "REJECTED";
 
 export interface RepartidorOrder {
   orderId: string;
@@ -24,8 +29,8 @@ export interface RepartidorOrder {
   amountToCollect: number | null;
   status: RepartidorOrderStatus;
   cancelled: boolean;
-  /** Solo en pedidos FAILED: motivo y nota que dejó el repartidor. */
-  failureReason: RepartidorFailureReason | null;
+  /** Solo en pedidos FAILED: motivo y nota que dejó el repartidor (o STORE_REJECTED si la tienda la rechazó). */
+  failureReason: RepartidorOrderFailure | null;
   failureNote: string | null;
   /** Código de entrega del pedido (parte 3). Nunca trae el código: solo su estado. */
   code: RepartidorCodeState;
@@ -39,6 +44,49 @@ export interface RepartidorOrder {
   uncoveredAmount: number | null;
   /** Cobros que el repartidor registró desde el link y su validación en Finanzas. */
   driverPayments: RepartidorDriverPayment[];
+  /** Entrega validada (opcionales: un ms-ventas anterior no los manda). Referencia de la dirección, aparte. */
+  reference?: string | null;
+  /** Lo que el repartidor ya declaró (voucher o efectivo) y la tienda aún no valida; null si oculta montos. */
+  pendingDriverAmount?: number | null;
+  /** Revisión de la tienda tras «Entregado»; null = link sin revisión. */
+  reviewStatus?: RepartidorReviewStatus | null;
+  /** Motivo de la tienda al marcarla no conforme. */
+  reviewReason?: string | null;
+}
+
+/** Medios de pago del negocio (Cotizaciones › Medios de pago y ficha de la empresa). Nunca se inventan. */
+export interface RepartidorPayTo {
+  destinations: Array<{
+    id: string;
+    method: "YAPE_QR" | "TRANSFERENCIA";
+    label: string;
+    holder: string;
+    phone: string | null;
+    bank: string | null;
+    accountNumber: string | null;
+    cci: string | null;
+    qrUrl: string | null;
+  }>;
+  whatsapp: string | null;
+  mercadoPago: boolean;
+}
+
+export type RepartidorDepositStatus = "PENDING" | "APPROVED" | "REJECTED";
+
+/** Efectivo del link: cobrado, depositado a la tienda (con comprobante) y lo que falta. */
+export interface RepartidorCashDeposit {
+  cashExpected: number;
+  deposited: number;
+  approved: number;
+  missing: number;
+  deposits: Array<{
+    id: string;
+    amount: number;
+    method: string;
+    status: RepartidorDepositStatus;
+    createdAt: string;
+    reviewReason: string | null;
+  }>;
 }
 
 export type RepartidorCollectKind = "VOUCHER" | "CASH";
@@ -93,6 +141,10 @@ export interface RepartidorLink {
   orders: RepartidorOrder[];
   /** Parte 5: cierre del día. Solo llega con el link ya cerrado o vencido; sin datos de clientes. */
   closing: RepartidorClosing | null;
+  /** Entrega validada: null o ausente = link sin revisión (resto de empresas, sin cambios). */
+  reviewMode?: RepartidorReviewMode | null;
+  payTo?: RepartidorPayTo | null;
+  cashDeposit?: RepartidorCashDeposit | null;
 }
 
 export type RepartidorClosedBy = "DRIVER" | "USER" | "SYSTEM";

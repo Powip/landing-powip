@@ -25,8 +25,10 @@ import {
   shouldHintPrivateCode,
   shouldStopTrackingPolling,
 } from "@/components/rastreo/deliveryCode";
+import { reviewAmounts, totalBreakdown } from "@/components/rastreo/amounts";
 import AgencyPicker from "@/components/rastreo/AgencyPicker";
 import YapePanel from "@/components/rastreo/YapePanel";
+import ReceiptConfirm from "@/components/rastreo/ReceiptConfirm";
 import UpsellList from "@/components/rastreo/UpsellList";
 import RecompraFlow from "@/components/rastreo/RecompraFlow";
 import { usePollingResource } from "@/lib/usePollingResource";
@@ -331,6 +333,7 @@ export default function RastreoPage() {
   const isDelivered = clientState === "cobrado";
   const isCancelled = clientState === "anulado";
   const deliveryCode = getVisibleDeliveryCode(data);
+  const { inReview, due } = reviewAmounts(data);
   const privateCode = getPrivateDeliveryCode(data);
   const hintPrivateCode = shouldHintPrivateCode(data);
   // Shalom manda su agencia en shalomDestinationAgency; Olva (y el resto) en shippingOffice.
@@ -635,6 +638,9 @@ export default function RastreoPage() {
                   <p className="text-white/50 text-sm">
                     Cantidad: {item.quantity} × S/ {item.unitPrice.toFixed(2)}
                   </p>
+                  {!!item.discount && (
+                    <p className="text-green-400 text-sm">Descuento: - S/ {item.discount.toFixed(2)}</p>
+                  )}
                 </div>
                 <p className="text-white font-medium">
                   S/ {item.subtotal.toFixed(2)}
@@ -656,6 +662,12 @@ export default function RastreoPage() {
 
           {/* Totals */}
           <div className="mt-4 pt-4 border-t border-white/10 space-y-2">
+            {totalBreakdown(data).map((row) => (
+              <div key={row.label} className="flex justify-between text-white/70 text-sm">
+                <span>{row.label}</span>
+                <span>{row.amount < 0 ? "- " : ""}S/ {Math.abs(row.amount).toFixed(2)}</span>
+              </div>
+            ))}
             <div className="flex justify-between text-white">
               <span className="text-white/70">Total del pedido</span>
               <span className="font-bold text-lg">
@@ -668,11 +680,17 @@ export default function RastreoPage() {
                 <span>- S/ {data.totals.totalPaid.toFixed(2)}</span>
               </div>
             )}
-            {data.totals.pendingAmount > 0 && (
+            {inReview > 0 && (
+              <div className="flex justify-between text-purple-300">
+                <span>Pago en revisión</span>
+                <span>- S/ {inReview.toFixed(2)}</span>
+              </div>
+            )}
+            {due > 0 && (
               <div className="flex justify-between text-amber-400">
                 <span>Pendiente de pago</span>
                 <span className="font-semibold">
-                  S/ {data.totals.pendingAmount.toFixed(2)}
+                  S/ {due.toFixed(2)}
                 </span>
               </div>
             )}
@@ -689,24 +707,40 @@ export default function RastreoPage() {
               Tu comprobante de Yape está en revisión
             </p>
             <p className="text-white/60 text-sm">
-              El vendedor lo confirma en un máximo de 30 minutos y tu código se activa solo.
+              El vendedor lo confirma en un máximo de 30 minutos y tu clave se activa sola.
             </p>
           </div>
         )}
 
         {clientState === "deuda" && (
           <div className="bg-white/5 backdrop-blur-lg rounded-3xl p-6 border border-white/10 space-y-4">
-            <div>
-              <p className="text-white/60 text-sm">Saldo contraentrega</p>
-              <p className="text-amber-400 font-bold text-3xl">
-                S/ {data.totals.pendingAmount.toFixed(2)}
-              </p>
-            </div>
-            <p className="text-white/70 text-sm">
-              Tu pedido puede salir a despacho con este saldo. Paga tu saldo para{" "}
-              <span className="font-semibold text-white">habilitar tu código de entrega</span>: la entrega se
-              hace cuando la tienda valide el pago total.
-            </p>
+            {due > 0 && (
+              <>
+                <div>
+                  <p className="text-white/60 text-sm">Saldo contraentrega</p>
+                  <p className="text-amber-400 font-bold text-3xl">
+                    S/ {due.toFixed(2)}
+                  </p>
+                </div>
+                <p className="text-white/70 text-sm">
+                  Tu pedido puede salir a despacho con este saldo. Paga tu saldo para{" "}
+                  <span className="font-semibold text-white">habilitar tu clave de envío</span>: la entrega se
+                  hace cuando la tienda valide el pago total.
+                </p>
+              </>
+            )}
+
+            {inReview > 0 && mpInReview === null && (
+              <div role="status" className="bg-purple-500/10 border border-purple-500/20 rounded-xl p-3 flex items-start gap-2">
+                <Clock className="h-4 w-4 text-purple-300 mt-0.5 flex-shrink-0" />
+                <div>
+                  <p className="text-purple-100 text-sm font-semibold">Pago en revisión: S/ {inReview.toFixed(2)}</p>
+                  <p className="text-purple-200 text-xs leading-snug">
+                    La tienda aún no lo valida. Tu clave de envío se habilita cuando el pago total esté validado.
+                  </p>
+                </div>
+              </div>
+            )}
 
             {mpInReview !== null && (
               <div role="status" className="bg-purple-500/10 border border-purple-500/20 rounded-xl p-3 flex items-start gap-2">
@@ -722,7 +756,8 @@ export default function RastreoPage() {
               </div>
             )}
 
-            {showPayTabs && mpInReview === null && (
+            {/* Con pagos en revisión no se ofrece cobro en línea: cobraría también ese monto. */}
+            {showPayTabs && mpInReview === null && inReview === 0 && (
               <div role="tablist" aria-label="Paga en línea" className="grid grid-cols-2 gap-2 bg-black/20 p-1 rounded-2xl">
                 {([
                   ["mp", "Mercado Pago"],
@@ -745,7 +780,16 @@ export default function RastreoPage() {
               </div>
             )}
 
-            {mpInReview !== null ? null : canPayWithMp ? (
+            {inReview > 0 && due > 0 && mpInReview === null && (
+              <p className="text-white/70 text-sm">
+                Coordina el resto con {data.businessName || "la tienda"}.
+                {businessPhone && (
+                  <> <a href={`tel:${businessPhone}`} className="text-amber-200 font-semibold underline">Contactar a la tienda</a></>
+                )}
+              </p>
+            )}
+
+            {mpInReview !== null || inReview > 0 ? null : canPayWithMp ? (
               activePayTab === "mp" && <>
                 <button
                   onClick={handlePayWithMp}
@@ -788,7 +832,7 @@ export default function RastreoPage() {
                 <p className="text-amber-200 font-semibold">Pago en línea no disponible</p>
                 <p className="text-white/70 text-sm">
                   Contacta a {data.businessName || "la tienda"} para coordinar el pago de tu pedido.
-                  Tu saldo y tu código de entrega se actualizarán cuando el pago esté confirmado.
+                  Tu saldo y tu clave de envío se actualizarán cuando el pago esté confirmado.
                 </p>
                 {businessPhone && (
                   <a
@@ -802,7 +846,7 @@ export default function RastreoPage() {
             )}
 
             {/* Yape directo — opcional, requiere flag + número del negocio */}
-            {mpInReview === null && showPayTabs && activePayTab === "yape" && data.yapeDirectNumber && (
+            {mpInReview === null && inReview === 0 && showPayTabs && activePayTab === "yape" && data.yapeDirectNumber && (
               <YapePanel
                 orderNumber={orderNumber}
                 amount={data.totals.pendingAmount}
@@ -812,7 +856,7 @@ export default function RastreoPage() {
                 onSubmitted={() => fetchTracking()}
               />
             )}
-            {mpInReview === null && !showPayTabs && data.yapeDirectoEnabled && data.yapeDirectNumber && (
+            {mpInReview === null && inReview === 0 && !showPayTabs && data.yapeDirectoEnabled && data.yapeDirectNumber && (
               <>
                 <button
                   onClick={() => setShowYapePanel((v) => !v)}
@@ -833,12 +877,14 @@ export default function RastreoPage() {
               </>
             )}
 
-            <p className="text-white/30 text-[10px] text-center leading-snug">
-              Si el saldo no se paga y el pedido no se retira dentro del plazo del
-              courier, puede pasar a destrucción/abandono según sus políticas de
-              transporte. {data.businessName || "La empresa"} no se hace responsable
-              por pérdidas ni reembolsos en ese caso.
-            </p>
+            {due > 0 && (
+              <p className="text-white/30 text-[10px] text-center leading-snug">
+                Si el saldo no se paga y el pedido no se retira dentro del plazo del
+                courier, puede pasar a destrucción/abandono según sus políticas de
+                transporte. {data.businessName || "La empresa"} no se hace responsable
+                por pérdidas ni reembolsos en ese caso.
+              </p>
+            )}
           </div>
         )}
 
@@ -882,7 +928,7 @@ export default function RastreoPage() {
           <div className="bg-white/5 border border-white/10 rounded-3xl p-5 flex items-start gap-3">
             <KeyRound className="h-5 w-5 text-[#C0DDDE] mt-0.5 flex-shrink-0" />
             <p className="text-white/70 text-sm">
-              Tu código de entrega está en el link que te enviamos por WhatsApp.
+              Tu código para el repartidor está en el link que te enviamos por WhatsApp.
             </p>
           </div>
         )}
@@ -933,9 +979,9 @@ export default function RastreoPage() {
           <div className="bg-amber-500/10 border border-amber-500/20 rounded-3xl p-6 flex items-start gap-3">
             <Lock className="h-5 w-5 text-amber-300 mt-0.5 flex-shrink-0" />
             <div>
-              <p className="text-amber-200 font-semibold">Código de entrega bloqueado</p>
+              <p className="text-amber-200 font-semibold">Clave de envío bloqueada</p>
               <p className="text-white/60 text-sm mt-1">
-                Tu código se habilita cuando el pago total del pedido esté confirmado.
+                Tu clave se habilita cuando el pago total del pedido esté confirmado.
               </p>
             </div>
           </div>
@@ -947,7 +993,7 @@ export default function RastreoPage() {
             <div className="bg-green-500/10 border border-green-500/20 rounded-3xl p-6 space-y-4">
               <h3 className="text-green-300 font-semibold flex items-center gap-2">
                 <ShieldCheck className="h-5 w-5" />
-                Código de entrega activo
+                Clave de envío activa
               </h3>
               <div className="bg-black/20 border border-dashed border-green-500/30 rounded-2xl p-5 text-center">
                 <p className="text-white/40 text-[10px] uppercase tracking-widest">
@@ -988,8 +1034,20 @@ export default function RastreoPage() {
           <UpsellList orderNumber={orderNumber} offers={upsellDespues} onAdded={handleUpsellAdded} />
         )}
 
-        {/* Confirmar recepción */}
-        {clientState === "camino" && (
+        {/* Entrega validada: «Recibí» con la llave del link o los últimos 4 dígitos del celular. */}
+        {data.receiptConfirmation && (
+          <ReceiptConfirm
+            orderNumber={orderNumber}
+            apiBase={process.env.NEXT_PUBLIC_API_VENTAS}
+            accessKey={accessKey}
+            phoneLast4={phoneLast4}
+            receipt={data.receiptConfirmation}
+            onConfirmed={() => void fetchTracking()}
+          />
+        )}
+
+        {/* Confirmar recepción (pedidos fuera de la entrega validada: sin cambios) */}
+        {clientState === "camino" && !data.receiptConfirmation && (
           <div className="bg-white/5 backdrop-blur-lg rounded-3xl p-6 border border-white/10 text-center space-y-3">
             <p className="text-white font-semibold">¿Ya recibiste tu pedido?</p>
             <p className="text-white/50 text-xs">Confírmalo para cerrar tu orden.</p>
@@ -1004,8 +1062,8 @@ export default function RastreoPage() {
           </div>
         )}
 
-        {/* Recompra */}
-        {clientState === "cobrado" && (
+        {/* Recompra: solo si el backend la anuncia; sus rutas aún no existen y darían 404. */}
+        {clientState === "cobrado" && data.paymentCapabilities?.recompra === true && (
           <RecompraFlow orderNumber={orderNumber} defaultAddress={customerAddress} />
         )}
 

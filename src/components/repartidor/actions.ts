@@ -33,6 +33,8 @@ export function actionUrl(apiBase: string, token: string, action: QueuedAction):
 export function actionBody(action: QueuedAction): FormData | string {
   if (action.type === "CASH") return JSON.stringify(action.amount === null ? {} : { amount: action.amount });
   const form = new FormData();
+  // Entrega validada: hora y ubicación de la foto (el servidor las ignora en links sin revisión).
+  if (action.photo) for (const [name, value] of Object.entries(action.meta ?? {})) form.append(name, value);
   if (action.type === "FAILED") {
     form.append("reason", action.reason);
     if (action.note) form.append("note", action.note);
@@ -87,6 +89,11 @@ export type PostOutcome<T> =
   | { ok: true; data: T }
   | { ok: false; status: number; message: string };
 
+/** Entrega validada: comprobante del Yape o depósito del efectivo a la tienda. Solo con señal. */
+export function depositUrl(apiBase: string, token: string): string {
+  return `${apiBase}/rep/${encodeURIComponent(token)}/deposit`;
+}
+
 /** Parte 5: cierre del día. Solo con señal, como el código: no va a la cola. */
 export function closeDayUrl(apiBase: string, token: string): string {
   return `${apiBase}/rep/${encodeURIComponent(token)}/close`;
@@ -127,17 +134,21 @@ export async function postJson<T>(
   return readOutcome<T>(response);
 }
 
-/** Entrega con foto obligatoria (código o liberada): multipart con `photo` y los campos de texto. Solo con señal. */
+/**
+ * Entrega con foto obligatoria (código o liberada): multipart con `photo` y los campos de texto. Solo con señal.
+ * El depósito del efectivo usa el mismo envío con el archivo en `file`.
+ */
 export async function postForm<T>(
   fetchImpl: FetchLike,
   url: string,
   key: string,
   fields: Record<string, string>,
   photo: Blob,
+  fileField: "photo" | "file" = "photo",
 ): Promise<PostOutcome<T>> {
   const form = new FormData();
   for (const [name, value] of Object.entries(fields)) form.append(name, value);
-  form.append("photo", photo, "entrega.jpg");
+  form.append(fileField, photo, fileField === "file" ? "comprobante.jpg" : "entrega.jpg");
   let response: Response;
   try {
     response = await fetchImpl(url, { method: "POST", headers: { "Idempotency-Key": key }, body: form, cache: "no-store" });

@@ -1,7 +1,19 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { blobToDataUrl, closeDayBody, closeDayUrl, type CodeAction, codeActionUrl, NEED_SIGNAL, postForm, postJson, sendAction } from "./actions";
+import {
+  blobToDataUrl,
+  closeDayBody,
+  closeDayUrl,
+  type CodeAction,
+  codeActionUrl,
+  depositUrl,
+  NEED_SIGNAL,
+  postForm,
+  postJson,
+  sendAction,
+} from "./actions";
+import { photoMetaFields } from "./photoMeta";
 import {
   applyQueue,
   forgetLink,
@@ -13,6 +25,7 @@ import {
   saveQueue,
 } from "./offline";
 import type {
+  RepartidorCashDeposit,
   RepartidorCloseInput,
   RepartidorClosing,
   RepartidorCollectKind,
@@ -25,6 +38,7 @@ import type {
 const POLL_MS = 20000;
 export const NOT_FOUND = "Este link no existe o ya no está disponible.";
 export const CLOSE_NEEDS_SIGNAL = "Necesitas señal para cerrar el día. Intenta de nuevo cuando tengas conexión.";
+export const DEPOSIT_NEEDS_SIGNAL = "Necesitas señal para enviar el comprobante. Intenta de nuevo cuando tengas conexión.";
 const GENERIC_ERROR = "No pudimos cargar tus pedidos. Revisa tu conexión y vuelve a abrir el link.";
 
 export type ActionResult = { kind: "sent" } | { kind: "queued" } | { kind: "rejected"; message: string };
@@ -64,6 +78,12 @@ export interface RepPortalState {
    * un corte recibe la primera respuesta sin cerrar dos veces (el servidor no guarda los rechazos de validación).
    */
   closeDay: (input: RepartidorCloseInput) => Promise<CodeResult<{ status: "CLOSED"; closing: RepartidorClosing }>>;
+  /** Entrega validada: comprobante del Yape o depósito del efectivo a la tienda. Solo con señal. */
+  deposit: (input: {
+    method: RepartidorVoucherMethod;
+    amount: number;
+    photo: Blob;
+  }) => Promise<CodeResult<{ summary: RepartidorCashDeposit; message: string }>>;
 }
 
 function browserStore(): KeyValueStore | null {
@@ -227,6 +247,7 @@ export function useRepPortal(token: string, apiBase: string | undefined): RepPor
         reason: input.reason,
         note: input.note?.trim() || null,
         photo: input.photo ? await blobToDataUrl(input.photo) : null,
+        meta: photoMetaFields(input.photo),
         createdAt: new Date().toISOString(),
       }),
     [submitAction],
@@ -242,6 +263,7 @@ export function useRepPortal(token: string, apiBase: string | undefined): RepPor
         method: input.kind === "VOUCHER" ? input.method : null,
         amount: input.amount,
         photo: input.photo ? await blobToDataUrl(input.photo) : null,
+        meta: photoMetaFields(input.photo),
         createdAt: new Date().toISOString(),
       }),
     [submitAction],
@@ -272,7 +294,13 @@ export function useRepPortal(token: string, apiBase: string | undefined): RepPor
         setOffline(true);
         return { ok: false, status: 0, message: NEED_SIGNAL };
       }
-      const outcome = await postForm<RepartidorDelivered>(fetch, codeActionUrl(apiBase, token, action, order.orderId), newIdempotencyKey(), fields, photo);
+      const outcome = await postForm<RepartidorDelivered>(
+        fetch,
+        codeActionUrl(apiBase, token, action, order.orderId),
+        newIdempotencyKey(),
+        { ...fields, ...photoMetaFields(photo) },
+        photo,
+      );
       if (!outcome.ok && outcome.status === 0) setOffline(true);
       if (outcome.ok || outcome.status !== 0) await load();
       return outcome;
@@ -320,6 +348,35 @@ export function useRepPortal(token: string, apiBase: string | undefined): RepPor
     [apiBase, load, token],
   );
 
+  // Misma llave mientras el envío no pase: un reintento tras un corte no crea dos comprobantes.
+  const depositKey = useRef<string | null>(null);
+  const deposit = useCallback<RepPortalState["deposit"]>(
+    async (input) => {
+      if (!apiBase) return { ok: false, status: 0, message: "Portal sin configurar." };
+      if (typeof navigator !== "undefined" && navigator.onLine === false) {
+        setOffline(true);
+        return { ok: false, status: 0, message: DEPOSIT_NEEDS_SIGNAL };
+      }
+      depositKey.current ??= newIdempotencyKey();
+      const outcome = await postForm<{ summary: RepartidorCashDeposit; message: string }>(
+        fetch,
+        depositUrl(apiBase, token),
+        depositKey.current,
+        { method: input.method, amount: input.amount.toFixed(2), ...photoMetaFields(input.photo) },
+        input.photo,
+        "file",
+      );
+      if (!outcome.ok && outcome.status === 0) {
+        setOffline(true);
+        return { ...outcome, message: DEPOSIT_NEEDS_SIGNAL };
+      }
+      depositKey.current = null;
+      await load();
+      return outcome;
+    },
+    [apiBase, load, token],
+  );
+
   const shown = useMemo(() => (data ? { ...data, orders: applyQueue(data.orders, queue) } : null), [data, queue]);
 
   return {
@@ -337,5 +394,6 @@ export function useRepPortal(token: string, apiBase: string | undefined): RepPor
     requestRelease,
     deliverReleased,
     closeDay,
+    deposit,
   };
 }

@@ -4,7 +4,8 @@ import { type ReactNode, useState } from "react";
 import { ArrowLeft, Banknote, CheckCircle2, Clock, CloudOff, KeyRound, Loader2, Lock, ShieldCheck, Smartphone, XCircle } from "lucide-react";
 import { money } from "./format";
 import OrderCard from "./OrderCard";
-import type { RepartidorCollectKind, RepartidorDriverPayment, RepartidorOrder } from "./types";
+import PayToBlock from "./PayToBlock";
+import type { RepartidorCollectKind, RepartidorDriverPayment, RepartidorOrder, RepartidorPayTo } from "./types";
 
 type Outcome = { ok: true } | { ok: false; message: string };
 
@@ -24,6 +25,9 @@ interface OrderDetailProps {
   onRequestRelease: () => Promise<Outcome>;
   /** La tienda ya liberó: abre la hoja de foto para entregar sin código. */
   onDeliverReleased: () => void;
+  /** Entrega validada: la tienda revisa cada entrega; medios de pago del negocio para cobrar. */
+  reviewMode?: boolean;
+  payTo?: RepartidorPayTo | null;
 }
 
 const MAX_ATTEMPTS = 5;
@@ -78,6 +82,8 @@ export default function OrderDetail({
   onEnterCode,
   onRequestRelease,
   onDeliverReleased,
+  reviewMode = false,
+  payTo = null,
 }: OrderDetailProps) {
   const [busy, setBusy] = useState<"release" | "deliver" | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -109,7 +115,7 @@ export default function OrderDetail({
         </header>
 
         <div className="space-y-3 p-4">
-          <OrderCard order={order} showCollectAmount={showCollectAmount} />
+          <OrderCard order={order} showCollectAmount={showCollectAmount} reviewMode={reviewMode} />
 
           {mustCollect && (
             <section data-testid="rep-collect" className="rounded-xl border border-[#4C2FB5]/30 bg-white p-4">
@@ -144,6 +150,17 @@ export default function OrderDetail({
                   <p className="text-xs font-semibold text-amber-800">La tienda no activó el cobro en este link. Pídele que libere la entrega.</p>
                 )}
               </div>
+              {reviewMode && allowCash && (
+                <p className="mt-2 text-xs text-[#6B7280]">
+                  Si te paga en efectivo, luego Yapea o deposita ese dinero a la tienda y sube la foto del comprobante. Sin ese
+                  comprobante no puedes cerrar el día.
+                </p>
+              )}
+              {reviewMode && payTo && (
+                <div className="mt-3">
+                  <PayToBlock payTo={payTo} title="Medios de pago de la tienda" />
+                </div>
+              )}
             </section>
           )}
 
@@ -162,9 +179,22 @@ export default function OrderDetail({
             </ul>
           )}
 
-          {order.status === "DELIVERED" && (
-            <Box tone="ok" icon={<CheckCircle2 className="h-4 w-4" />} title="Entrega registrada">
+          {order.status === "DELIVERED" && reviewMode && order.reviewStatus === "PENDING" && (
+            <Box tone="warn" icon={<Clock className="h-4 w-4" />} title="Entregado, por validar">
+              {order.deliveredVia === "OWNER_RELEASE" ? "Liberada por la tienda, sin código." : "Confirmada con el código del cliente."} La
+              tienda revisa la foto y los datos de la entrega antes de darla por cerrada.
+            </Box>
+          )}
+          {order.status === "DELIVERED" && !(reviewMode && order.reviewStatus === "PENDING") && (
+            <Box tone="ok" icon={<CheckCircle2 className="h-4 w-4" />} title={reviewMode && order.reviewStatus === "APPROVED" ? "Entrega conforme" : "Entrega registrada"}>
               {order.deliveredVia === "OWNER_RELEASE" ? "Liberada por la tienda, sin código." : "Confirmada con el código del cliente."}
+              {reviewMode && order.reviewStatus === "APPROVED" ? " La tienda la revisó y la dio por buena." : ""}
+            </Box>
+          )}
+          {order.status === "FAILED" && order.failureReason === "STORE_REJECTED" && (
+            <Box tone="error" icon={<XCircle className="h-4 w-4" />} title="La tienda marcó la entrega como no conforme">
+              {order.reviewReason ? `Motivo: ${order.reviewReason}. ` : ""}El pedido vuelve a tu ruta. Habla con la tienda antes de volver a
+              entregarlo.
             </Box>
           )}
 

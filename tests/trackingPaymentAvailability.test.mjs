@@ -31,6 +31,7 @@ function load(filename, dependencies, globals = {}) {
 
 const state = load("../src/components/rastreo/clientState.ts", {});
 const codes = load("../src/components/rastreo/deliveryCode.ts", {});
+const amounts = load("../src/components/rastreo/amounts.ts", {});
 const emptyComponent = () => null;
 
 function fixture(overrides = {}) {
@@ -116,8 +117,10 @@ function harness(data) {
     "next/navigation": { useParams: () => ({ orderNumber }), useSearchParams: () => new URLSearchParams() },
     "@/components/rastreo/clientState": state,
     "@/components/rastreo/deliveryCode": codes,
+    "@/components/rastreo/amounts": amounts,
     "@/components/rastreo/AgencyPicker": { default: emptyComponent, __esModule: true },
     "@/components/rastreo/YapePanel": { default: emptyComponent, __esModule: true },
+    "@/components/rastreo/ReceiptConfirm": { default: emptyComponent, receiptBody: () => null, __esModule: true },
     "@/components/rastreo/UpsellList": { default: emptyComponent, __esModule: true },
     "@/components/rastreo/RecompraFlow": { default: emptyComponent, __esModule: true },
     "@/lib/usePollingResource": { usePollingResource: () => resource },

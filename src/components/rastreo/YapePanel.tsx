@@ -78,7 +78,7 @@ export default function YapePanel({
           Yapea S/ {amount.toFixed(2)} al número {yapeNumber}
         </li>
         <li>Sube la captura del comprobante aquí abajo</li>
-        <li>El vendedor confirma y tu código se activa (máx. 30 min)</li>
+        <li>El vendedor confirma y tu clave se activa (máx. 30 min)</li>
       </ol>
 
       <label className="block border border-dashed border-purple-400/40 rounded-xl p-5 text-center text-white/60 text-sm cursor-pointer hover:border-purple-400/70 transition-colors">

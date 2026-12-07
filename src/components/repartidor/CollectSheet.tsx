@@ -4,7 +4,9 @@ import { useState } from "react";
 import { Banknote, Camera, Loader2, Smartphone, X } from "lucide-react";
 import { compressPhoto } from "./actions";
 import { money } from "./format";
-import type { RepartidorCollectKind, RepartidorOrder, RepartidorVoucherMethod } from "./types";
+import PayToBlock from "./PayToBlock";
+import { readPhotoMeta, rememberPhotoMeta } from "./photoMeta";
+import type { RepartidorCollectKind, RepartidorOrder, RepartidorPayTo, RepartidorVoucherMethod } from "./types";
 import type { ActionResult } from "./useRepPortal";
 
 export const VOUCHER_METHODS: Array<{ value: RepartidorVoucherMethod; label: string }> = [
@@ -33,11 +35,14 @@ interface CollectSheetProps {
   onClose: () => void;
   onSubmit: (input: CollectInput) => Promise<ActionResult>;
   onDone: (result: ActionResult) => void;
+  /** Entrega validada: medios de pago del negocio para que el cliente pague a la tienda, y ubicación en la foto. */
+  payTo?: RepartidorPayTo | null;
+  withLocation?: boolean;
 }
 
 // Parte 4: el repartidor registra lo que cobró. Efectivo o voucher (Yape/Plin/transferencia con foto). Queda «por
 // validar» en Finanzas; con el saldo cubierto ya puede confirmar la entrega con el código del cliente.
-export default function CollectSheet({ order, kind, onClose, onSubmit, onDone }: CollectSheetProps) {
+export default function CollectSheet({ order, kind, onClose, onSubmit, onDone, payTo = null, withLocation = false }: CollectSheetProps) {
   const voucher = kind === "VOUCHER";
   // Si la tienda oculta los montos, no se pide monto: el servidor toma el saldo sin cubrir.
   const showAmount = order.uncoveredAmount !== null;
@@ -60,7 +65,8 @@ export default function CollectSheet({ order, kind, onClose, onSubmit, onDone }:
     if (!file) return;
     setError(null);
     try {
-      const compressed = await compressPhoto(file);
+      const [small, meta] = await Promise.all([compressPhoto(file), readPhotoMeta(file, withLocation)]);
+      const compressed = rememberPhotoMeta(small, meta);
       if (preview) URL.revokeObjectURL(preview);
       setPhoto(compressed);
       setPreview(URL.createObjectURL(compressed));
@@ -104,6 +110,8 @@ export default function CollectSheet({ order, kind, onClose, onSubmit, onDone }:
               : "Registra solo el efectivo que ya tienes en la mano. Lo entregas a la tienda al cerrar el día."}
           </span>
         </div>
+
+        {voucher && payTo && <PayToBlock payTo={payTo} title="El cliente paga a la tienda" />}
 
         {voucher && (
           <>

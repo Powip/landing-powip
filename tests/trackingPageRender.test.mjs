@@ -28,6 +28,10 @@ function load(filename, dependencies) {
 
 const state = load("../src/components/rastreo/clientState.ts", {});
 const codes = load("../src/components/rastreo/deliveryCode.ts", {});
+const amounts = load("../src/components/rastreo/amounts.ts", {});
+const receiptConfirm = load("../src/components/rastreo/ReceiptConfirm.tsx", {
+  react: { ...React, useState: (initial) => [initial, () => {}] },
+});
 let resource;
 let pollingOptions;
 let searchQuery = "";
@@ -45,10 +49,12 @@ const page = load("../src/app/rastreo/[orderNumber]/page.tsx", {
   },
   "@/components/rastreo/clientState": state,
   "@/components/rastreo/deliveryCode": codes,
+  "@/components/rastreo/amounts": amounts,
   "@/components/rastreo/AgencyPicker": { default: emptyComponent, __esModule: true },
   "@/components/rastreo/YapePanel": { default: emptyComponent, __esModule: true },
+  "@/components/rastreo/ReceiptConfirm": receiptConfirm,
   "@/components/rastreo/UpsellList": { default: emptyComponent, __esModule: true },
-  "@/components/rastreo/RecompraFlow": { default: emptyComponent, __esModule: true },
+  "@/components/rastreo/RecompraFlow": { default: () => React.createElement("i", null, "RECOMPRA-FLOW"), __esModule: true },
   "@/lib/usePollingResource": { usePollingResource: (options) => {
     pollingOptions = options;
     return resource;
@@ -84,8 +90,8 @@ for (const status of ["EN_ENVIO", "ENTREGADO"]) {
         ...(codeSource === "delivery" ? { shippingInfo: null } : {}),
         ...(codeSource !== "shipping" ? { deliveryCode: { code: "TEST-DELIVERY-SECRET", status: "activo" } } : {}),
       }));
-      assert.doesNotMatch(html, /TEST-SHIPPING-SECRET|TEST-DELIVERY-SECRET|Código de entrega activo/);
-      assert.match(html, /Código de entrega bloqueado/);
+      assert.doesNotMatch(html, /TEST-SHIPPING-SECRET|TEST-DELIVERY-SECRET|Clave de envío activa/);
+      assert.match(html, /Clave de envío bloqueada/);
       assert.match(html, /40\.00/);
     });
   }
@@ -93,8 +99,8 @@ for (const status of ["EN_ENVIO", "ENTREGADO"]) {
   test(`rendered fully paid ${status} preserves the usable shipping code`, () => {
     const html = render(fixture({ status, totals: { grandTotal: 65, totalPaid: 65, pendingAmount: 0 } }));
     assert.match(html, /TEST-SHIPPING-SECRET/);
-    assert.match(html, /Código de entrega activo/);
-    assert.doesNotMatch(html, /Código de entrega bloqueado/);
+    assert.match(html, /Clave de envío activa/);
+    assert.doesNotMatch(html, /Clave de envío bloqueada/);
   });
 }
 
@@ -108,7 +114,7 @@ test("private delivery code shows with balance and the COD amount, and hides the
   assert.match(html, /Tu código de entrega/);
   assert.match(html, />0427</);
   assert.match(html, /Paga S\/ 40\.00 al recibir/);
-  assert.doesNotMatch(html, /Código de entrega bloqueado|está en el link que te enviamos/);
+  assert.doesNotMatch(html, /Clave de envío bloqueada|está en el link que te enviamos/);
 });
 
 test("the tracking request forwards k encoded and never without it", () => {
@@ -140,7 +146,7 @@ test("a used private code tells the order was delivered", () => {
 
 test("without k the page points to the WhatsApp link and shows no code", () => {
   const html = render(fixture({ shippingInfo: null, hasDeliveryCode: true }));
-  assert.match(html, /Tu código de entrega está en el link que te enviamos por WhatsApp/);
+  assert.match(html, /Tu código para el repartidor está en el link que te enviamos por WhatsApp/);
   assert.doesNotMatch(html, /Tu código de entrega<|0427/);
 });
 
@@ -151,8 +157,8 @@ test("an errored refresh hides a stale private code", () => {
 
 test("backend-redacted key still explains the payment lock to an unpaid shipped customer", () => {
   const html = render(fixture({ shippingInfo: { shippingKey: null } }));
-  assert.match(html, /Código de entrega bloqueado/);
-  assert.doesNotMatch(html, /TEST-SHIPPING-SECRET|Código de entrega activo/);
+  assert.match(html, /Clave de envío bloqueada/);
+  assert.doesNotMatch(html, /TEST-SHIPPING-SECRET|Clave de envío activa/);
 });
 
 test("paid order with a locked key (old link without token) asks for the last 4 phone digits and shows no key", () => {
@@ -161,7 +167,7 @@ test("paid order with a locked key (old link without token) asks for the last 4 
     shippingInfo: { shippingKey: null, shippingKeyLocked: true },
   }));
   assert.match(html, /últimos 4 dígitos del celular/);
-  assert.doesNotMatch(html, /TEST-SHIPPING-SECRET|Código de entrega activo|Esos dígitos no coinciden/);
+  assert.doesNotMatch(html, /TEST-SHIPPING-SECRET|Clave de envío activa|Esos dígitos no coinciden/);
 });
 
 test("an order with debt never offers the phone unlock", () => {
@@ -175,19 +181,19 @@ test("cancelled paid render never includes either secret", () => {
     totals: { grandTotal: 65, totalPaid: 65, pendingAmount: 0 },
     deliveryCode: { code: "TEST-DELIVERY-SECRET", status: "activo" },
   }));
-  assert.doesNotMatch(html, /TEST-SHIPPING-SECRET|TEST-DELIVERY-SECRET|Código de entrega activo/);
+  assert.doesNotMatch(html, /TEST-SHIPPING-SECRET|TEST-DELIVERY-SECRET|Clave de envío activa/);
 });
 
 for (const pendingAmount of [undefined, null, "0", NaN, Infinity, -5]) {
   test(`rendered invalid balance ${String(pendingAmount)} never includes a secret`, () => {
     const html = render(fixture({ totals: { grandTotal: 65, totalPaid: 65, pendingAmount } }));
-    assert.doesNotMatch(html, /TEST-SHIPPING-SECRET|Código de entrega activo/);
+    assert.doesNotMatch(html, /TEST-SHIPPING-SECRET|Clave de envío activa/);
   });
 }
 
 test("an errored refresh hides even a stale fully paid resource", () => {
   const html = render(fixture({ totals: { grandTotal: 65, totalPaid: 65, pendingAmount: 0 } }), "refresh failed");
-  assert.doesNotMatch(html, /TEST-SHIPPING-SECRET|Código de entrega activo/);
+  assert.doesNotMatch(html, /TEST-SHIPPING-SECRET|Clave de envío activa/);
 });
 
 test("rastreo opts into no-store and fail-closed polling", () => {
@@ -272,4 +278,89 @@ test("a Mercado Pago payment awaiting the store hides checkout and shows it in v
   }));
   assert.match(html, /Pago de S\/ 40\.00 en validación por la tienda/);
   assert.doesNotMatch(html, /Pagar S\/ 40\.00 con/);
+});
+
+// Casos reales del rastreo: ORD-159373 (envío y pagos por validar) y ORD-162830 (descuentos por línea).
+const item = (over) => ({ productName: "Producto", quantity: 1, unitPrice: 99, subtotal: 99, ...over });
+
+test("shipping is broken down so the total adds up", () => {
+  const html = render(fixture({
+    status: "PREPARADO", shippingInfo: null, items: [item()],
+    totals: { grandTotal: 109, totalPaid: 0, pendingAmount: 109, shippingTotal: 10 },
+  }));
+  assert.match(html, /Productos<\/span><span>S\/ 99\.00/);
+  assert.match(html, /Envío<\/span><span>S\/ 10\.00/);
+});
+
+test("line discounts are visible", () => {
+  const html = render(fixture({ items: [
+    item({ quantity: 3, unitPrice: 118, subtotal: 198.99, discount: 155.01 }),
+    item({ unitPrice: 39, subtotal: 0, discount: 39 }),
+  ] }));
+  assert.match(html, /Descuento: - S\/ 155\.01/);
+  assert.match(html, /Descuento: - S\/ 39\.00/);
+});
+
+test("payments awaiting validation are discounted from the debt and keep the key locked", () => {
+  const html = render(fixture({
+    status: "PREPARADO", paymentCapabilities: { mercadoPago: true },
+    totals: { grandTotal: 109, totalPaid: 0, pendingAmount: 109, inReview: 30 },
+  }));
+  assert.match(html, /Pago en revisión: S\/ 30\.00/);
+  assert.match(html, /Saldo contraentrega<\/p><p[^>]*>S\/ 79\.00/);
+  assert.match(html, /Clave de envío bloqueada/);
+  assert.doesNotMatch(html, /TEST-SHIPPING-SECRET|con<span|Pago en línea no disponible/);
+});
+
+test("with the whole balance in review there is no debt nor payment offer", () => {
+  const html = render(fixture({
+    status: "PREPARADO", shippingInfo: null, paymentCapabilities: { mercadoPago: true },
+    totals: { grandTotal: 109, totalPaid: 0, pendingAmount: 109, inReview: 109 },
+  }));
+  assert.match(html, /Pago en revisión: S\/ 109\.00/);
+  assert.doesNotMatch(html, /Saldo contraentrega|Pendiente de pago|mercadopago|Pago en línea no disponible|destrucción/);
+});
+
+test("a delivered order never points to a courier code", () => {
+  const html = render(fixture({ status: "ENTREGADO", hasDeliveryCode: true }));
+  assert.doesNotMatch(html, /link que te enviamos por WhatsApp/);
+});
+
+test("shipping card shows the shipping code even while the key is blocked", () => {
+  const html = render(fixture({ shippingInfo: { shippingCode: "TEST-SHIP-CODE" } }));
+  assert.match(html, /Código de envío.*TEST-SHIP-CODE/);
+  assert.match(html, /Clave de envío bloqueada/);
+});
+
+test("recompra is only requested when the backend advertises it", () => {
+  const delivered = { status: "ENTREGADO" };
+  assert.doesNotMatch(render(fixture(delivered)), /RECOMPRA-FLOW/);
+  assert.match(render(fixture({ ...delivered, paymentCapabilities: { recompra: true } })), /RECOMPRA-FLOW/);
+});
+
+// Entrega validada: «Recibí» solo con la llave del link o los últimos 4 dígitos del celular.
+test("«Recibí»: con la llave del link basta un toque; sin llave pide los 4 dígitos", () => {
+  const data = fixture({ receiptConfirmation: { available: true, confirmedAt: null } });
+  const withKey = render(data, null, "k=PRIVATE-KEY");
+  assert.match(withKey, /Recibí mi pedido/);
+  assert.doesNotMatch(withKey, /Últimos 4 dígitos de tu celular/);
+  assert.doesNotMatch(withKey, /Confirmar que recibí mi pedido/, "no se duplica con el botón anterior");
+  const noKey = render(data);
+  assert.match(noKey, /Últimos 4 dígitos de tu celular/);
+  assert.match(noKey, /disabled=""[^>]*>✓ Recibí mi pedido/, "sin dígitos no se envía");
+});
+
+test("«Recibí»: ya confirmado muestra la hora; sin entrega validada no cambia nada", () => {
+  const done = render(fixture({ receiptConfirmation: { available: false, confirmedAt: "2026-12-07T19:40:00.000Z" } }), null, "k=X");
+  assert.match(done, /Confirmaste que recibiste tu pedido/);
+  assert.doesNotMatch(done, /Recibí mi pedido/);
+  const legacy = render(fixture());
+  assert.doesNotMatch(legacy, /receipt-confirm/);
+});
+
+test("«Recibí»: cuerpo con k o p, nunca vacío", () => {
+  assert.deepEqual({ ...receiptConfirm.receiptBody("KEY", "") }, { k: "KEY" });
+  assert.deepEqual({ ...receiptConfirm.receiptBody("", "5678") }, { p: "5678" });
+  assert.equal(receiptConfirm.receiptBody("", "56"), null);
+  assert.equal(receiptConfirm.receiptBody("", ""), null);
 });
