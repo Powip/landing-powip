@@ -212,9 +212,8 @@ export default function RastreoPage() {
   const [payingMp, setPayingMp] = useState(false);
   const [paymentError, setPaymentError] = useState<string | null>(null);
   const [mpUnavailable, setMpUnavailable] = useState(false);
-  const [showYapePanel, setShowYapePanel] = useState(false);
-  // Pestaña de pago en línea cuando la tienda tiene Mercado Pago y Yape a la vez.
-  const [payTab, setPayTab] = useState<"mp" | "yape">("mp");
+  // Pestaña de pago cuando la tienda tiene Mercado Pago y además Yape o cuenta propia.
+  const [payTab, setPayTab] = useState<"mp" | "direct">("mp");
   const paymentRequest = useRef<AbortController | null>(null);
   const canPayWithMp = data?.paymentCapabilities?.mercadoPago === true && !mpUnavailable;
 
@@ -353,9 +352,10 @@ export default function RastreoPage() {
   const businessPhone = /^\d{7,15}$/.test(phoneDigits)
     ? `${data.businessPhone?.trim().startsWith("+") ? "+" : ""}${phoneDigits}`
     : null;
-  // Mercado Pago no reemplaza a Yape: si la tienda tiene ambos, el cliente elige.
-  const hasYapeDirect = Boolean(data.yapeDirectoEnabled && data.yapeDirectNumber);
-  const showPayTabs = canPayWithMp && hasYapeDirect;
+  // Mercado Pago no reemplaza al pago directo: si la tienda tiene ambos, el cliente elige.
+  const destinations = data.paymentDestinations ?? [];
+  const hasDirect = destinations.length > 0;
+  const showPayTabs = canPayWithMp && hasDirect;
   const activePayTab = showPayTabs ? payTab : "mp";
   const mpInReview =
     typeof data.mercadoPagoInReview === "number" && data.mercadoPagoInReview > 0
@@ -761,7 +761,7 @@ export default function RastreoPage() {
               <div role="tablist" aria-label="Paga en línea" className="grid grid-cols-2 gap-2 bg-black/20 p-1 rounded-2xl">
                 {([
                   ["mp", "Mercado Pago"],
-                  ["yape", "Yape"],
+                  ["direct", "Yape o cuenta"],
                 ] as const).map(([tab, label]) => (
                   <button
                     key={tab}
@@ -827,7 +827,7 @@ export default function RastreoPage() {
                   </p>
                 </div>
               </>
-            ) : (
+            ) : hasDirect ? null : (
               <div className="bg-amber-500/10 border border-amber-500/20 rounded-xl p-4 space-y-3" role="status">
                 <p className="text-amber-200 font-semibold">Pago en línea no disponible</p>
                 <p className="text-white/70 text-sm">
@@ -845,36 +845,16 @@ export default function RastreoPage() {
               </div>
             )}
 
-            {/* Yape directo — opcional, requiere flag + número del negocio */}
-            {mpInReview === null && inReview === 0 && showPayTabs && activePayTab === "yape" && data.yapeDirectNumber && (
+            {/* Yape o cuenta que la tienda configuró: el cliente paga y sube la captura aquí. */}
+            {hasDirect && mpInReview === null && inReview === 0 && (!showPayTabs || activePayTab === "direct") && (
               <YapePanel
                 orderNumber={orderNumber}
                 amount={data.totals.pendingAmount}
-                yapeNumber={data.yapeDirectNumber}
+                destinations={destinations}
+                trackingToken={trackingToken}
                 businessName={data.businessName}
-                qrImageUrl={data.yapeQrImageUrl}
                 onSubmitted={() => fetchTracking()}
               />
-            )}
-            {mpInReview === null && inReview === 0 && !showPayTabs && data.yapeDirectoEnabled && data.yapeDirectNumber && (
-              <>
-                <button
-                  onClick={() => setShowYapePanel((v) => !v)}
-                  className="w-full text-center text-white/60 text-xs underline underline-offset-2"
-                >
-                  {showYapePanel ? "Ocultar pago por Yape" : "¿Prefieres pagar por Yape?"}
-                </button>
-                {showYapePanel && (
-                  <YapePanel
-                    orderNumber={orderNumber}
-                    amount={data.totals.pendingAmount}
-                    yapeNumber={data.yapeDirectNumber}
-                    businessName={data.businessName}
-                    qrImageUrl={data.yapeQrImageUrl}
-                    onSubmitted={() => fetchTracking()}
-                  />
-                )}
-              </>
             )}
 
             {due > 0 && (

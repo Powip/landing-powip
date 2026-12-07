@@ -6,7 +6,7 @@ import {
 } from "@/app/api/mock/_mockData";
 
 // Mock genérico para todas las sub-rutas de un pedido (mp/preferencia,
-// entrega, yape/comprobante, confirmar-recepcion, upsell, recompra,
+// entrega, comprobante, confirmar-recepcion, upsell, recompra,
 // constancia.pdf, guia.pdf). Solo para preview local — ver
 // docs/hito1-backend-requirements.md. No disponible en producción.
 
@@ -61,7 +61,7 @@ export async function POST(
 
   if (
     path === "entrega" ||
-    path === "yape/comprobante" ||
+    path === "comprobante" ||
     path === "upsell"
   ) {
     return NextResponse.json({ ok: true });
