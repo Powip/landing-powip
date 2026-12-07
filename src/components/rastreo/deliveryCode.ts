@@ -52,5 +52,6 @@ export function getPrivateDeliveryCode(data: TrackingData): PrivateDeliveryCode 
 
 /** Sin la llave privada: el pedido tiene código, pero solo se ve desde el link enviado por WhatsApp. */
 export function shouldHintPrivateCode(data: TrackingData): boolean {
-  return data.status !== "ANULADO" && data.hasDeliveryCode === true && !getPrivateDeliveryCode(data);
+  return data.status !== "ANULADO" && data.status !== "ENTREGADO" &&
+    data.hasDeliveryCode === true && !getPrivateDeliveryCode(data);
 }

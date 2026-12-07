@@ -3,6 +3,8 @@ export interface TrackingItem {
   quantity: number;
   unitPrice: number;
   subtotal: number;
+  /** Descuento ya restado en subtotal; solo si hay. */
+  discount?: number;
   attributes?: Record<string, unknown>;
 }
 
@@ -32,6 +34,10 @@ export interface TrackingData {
     grandTotal: number;
     totalPaid: number;
     pendingAmount: number;
+    /** Pagos registrados que la tienda aún no valida (parte de pendingAmount). */
+    inReview?: number;
+    /** Envío incluido en grandTotal. */
+    shippingTotal?: number;
   };
   timeline: TrackingTimeline[];
   shipping?: {
@@ -46,6 +52,8 @@ export interface TrackingData {
   // Older responses omit this field and must not offer an unimplemented checkout.
   paymentCapabilities?: {
     mercadoPago?: boolean;
+    // Aún no existe en el backend: sin este aviso la página no consulta las rutas de recompra.
+    recompra?: boolean;
   } | null;
   // Monto pagado con Mercado Pago que la tienda aún no valida (no cuenta como pagado).
   mercadoPagoInReview?: number | null;
@@ -54,6 +62,8 @@ export interface TrackingData {
     /** true = pedido pagado con clave oculta porque el link no trae token; se libera con los últimos 4 dígitos del celular. */
     shippingKeyLocked?: boolean;
     shippingCode?: string | null;
+    // El pedido tiene código de envío, pero la API no lo manda hasta validar el pago total.
+    shippingCodeLocked?: boolean;
     shalomDestinationAgency?: string | null;
     /** Agencia de retiro de otros couriers (p. ej. Olva); Shalom usa shalomDestinationAgency. */
     shippingOffice?: string | null;
