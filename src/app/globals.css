@@ -251,3 +251,41 @@ button:focus-visible,
   display: inline-block;
   animation: landingSlideX 1.5s ease-in-out infinite;
 }
+
+/*
+ * Rastreo con la marca de la empresa (src/components/rastreo/brand.ts). El contenedor redefine los colores
+ * "purple" y "pink" de Tailwind con el color de la empresa; aquí solo lo que no sale de variables.
+ * Sin data-rastreo-brand nada de esto aplica.
+ */
+[data-rastreo-brand] :is(.bg-purple-500, .bg-purple-600, .bg-\[\#4C2FB5\], .from-purple-500, .from-purple-600) {
+  /* Texto de los botones y pestañas del color de la empresa: blanco u oscuro según el contraste. */
+  --color-white: var(--rb-on-accent);
+}
+[data-rastreo-brand] .bg-\[\#4C2FB5\] {
+  background-color: var(--rb-accent);
+}
+
+/* Fondo claro: el texto blanco pasa a oscuro y los tonos claros de estado se oscurecen para leerse. */
+[data-rastreo-brand="light"] {
+  --color-white: #111827;
+  --color-black: #ffffff;
+  --color-red-300: #b91c1c;
+  --color-red-400: #b91c1c;
+  --color-amber-200: #92400e;
+  --color-amber-300: #92400e;
+  --color-amber-400: #b45309;
+  --color-green-300: #15803d;
+  --color-green-400: #15803d;
+  --color-blue-200: #1d4ed8;
+  --color-blue-300: #1d4ed8;
+  --color-blue-400: #1d4ed8;
+  --color-teal-200: #0f766e;
+  --color-slate-900: #111827;
+}
+/* Lo que debe seguir blanco de verdad (QR de Yape, sello de Mercado Pago). */
+[data-rastreo-brand="light"] .bg-white {
+  background-color: #ffffff;
+}
+[data-rastreo-brand="light"] .text-\[\#C0DDDE\] {
+  color: #027778;
+}

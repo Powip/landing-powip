@@ -32,6 +32,7 @@ const amounts = load("../src/components/rastreo/amounts.ts", {});
 const receiptConfirm = load("../src/components/rastreo/ReceiptConfirm.tsx", {
   react: { ...React, useState: (initial) => [initial, () => {}] },
 });
+const brandHelpers = load("../src/components/rastreo/brand.ts", {});
 let resource;
 let pollingOptions;
 let searchQuery = "";
@@ -50,6 +51,7 @@ const page = load("../src/app/rastreo/[orderNumber]/page.tsx", {
   "@/components/rastreo/clientState": state,
   "@/components/rastreo/deliveryCode": codes,
   "@/components/rastreo/amounts": amounts,
+  "@/components/rastreo/brand": brandHelpers,
   "@/components/rastreo/AgencyPicker": { default: emptyComponent, __esModule: true },
   "@/components/rastreo/YapePanel": { default: emptyComponent, __esModule: true },
   "@/components/rastreo/ReceiptConfirm": receiptConfirm,
