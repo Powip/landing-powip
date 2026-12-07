@@ -86,8 +86,8 @@ for (const status of ["EN_ENVIO", "ENTREGADO"]) {
         ...(codeSource === "delivery" ? { shippingInfo: null } : {}),
         ...(codeSource !== "shipping" ? { deliveryCode: { code: "TEST-DELIVERY-SECRET", status: "activo" } } : {}),
       }));
-      assert.doesNotMatch(html, /TEST-SHIPPING-SECRET|TEST-DELIVERY-SECRET|Código de entrega activo/);
-      assert.match(html, /Código de entrega bloqueado/);
+      assert.doesNotMatch(html, /TEST-SHIPPING-SECRET|TEST-DELIVERY-SECRET|Clave de envío activa/);
+      assert.match(html, /Clave de envío bloqueada/);
       assert.match(html, /40\.00/);
     });
   }
@@ -95,8 +95,8 @@ for (const status of ["EN_ENVIO", "ENTREGADO"]) {
   test(`rendered fully paid ${status} preserves the usable shipping code`, () => {
     const html = render(fixture({ status, totals: { grandTotal: 65, totalPaid: 65, pendingAmount: 0 } }));
     assert.match(html, /TEST-SHIPPING-SECRET/);
-    assert.match(html, /Código de entrega activo/);
-    assert.doesNotMatch(html, /Código de entrega bloqueado/);
+    assert.match(html, /Clave de envío activa/);
+    assert.doesNotMatch(html, /Clave de envío bloqueada/);
   });
 }
 
@@ -110,7 +110,7 @@ test("private delivery code shows with balance and the COD amount, and hides the
   assert.match(html, /Tu código de entrega/);
   assert.match(html, />0427</);
   assert.match(html, /Paga S\/ 40\.00 al recibir/);
-  assert.doesNotMatch(html, /Código de entrega bloqueado|está en el link que te enviamos/);
+  assert.doesNotMatch(html, /Clave de envío bloqueada|está en el link que te enviamos/);
 });
 
 test("the tracking request forwards k encoded and never without it", () => {
@@ -153,8 +153,8 @@ test("an errored refresh hides a stale private code", () => {
 
 test("backend-redacted key still explains the payment lock to an unpaid shipped customer", () => {
   const html = render(fixture({ shippingInfo: { shippingKey: null } }));
-  assert.match(html, /Código de entrega bloqueado/);
-  assert.doesNotMatch(html, /TEST-SHIPPING-SECRET|Código de entrega activo/);
+  assert.match(html, /Clave de envío bloqueada/);
+  assert.doesNotMatch(html, /TEST-SHIPPING-SECRET|Clave de envío activa/);
 });
 
 test("paid order with a locked key (old link without token) asks for the last 4 phone digits and shows no key", () => {
@@ -163,7 +163,7 @@ test("paid order with a locked key (old link without token) asks for the last 4 
     shippingInfo: { shippingKey: null, shippingKeyLocked: true },
   }));
   assert.match(html, /últimos 4 dígitos del celular/);
-  assert.doesNotMatch(html, /TEST-SHIPPING-SECRET|Código de entrega activo|Esos dígitos no coinciden/);
+  assert.doesNotMatch(html, /TEST-SHIPPING-SECRET|Clave de envío activa|Esos dígitos no coinciden/);
 });
 
 test("an order with debt never offers the phone unlock", () => {
@@ -177,19 +177,19 @@ test("cancelled paid render never includes either secret", () => {
     totals: { grandTotal: 65, totalPaid: 65, pendingAmount: 0 },
     deliveryCode: { code: "TEST-DELIVERY-SECRET", status: "activo" },
   }));
-  assert.doesNotMatch(html, /TEST-SHIPPING-SECRET|TEST-DELIVERY-SECRET|Código de entrega activo/);
+  assert.doesNotMatch(html, /TEST-SHIPPING-SECRET|TEST-DELIVERY-SECRET|Clave de envío activa/);
 });
 
 for (const pendingAmount of [undefined, null, "0", NaN, Infinity, -5]) {
   test(`rendered invalid balance ${String(pendingAmount)} never includes a secret`, () => {
     const html = render(fixture({ totals: { grandTotal: 65, totalPaid: 65, pendingAmount } }));
-    assert.doesNotMatch(html, /TEST-SHIPPING-SECRET|Código de entrega activo/);
+    assert.doesNotMatch(html, /TEST-SHIPPING-SECRET|Clave de envío activa/);
   });
 }
 
 test("an errored refresh hides even a stale fully paid resource", () => {
   const html = render(fixture({ totals: { grandTotal: 65, totalPaid: 65, pendingAmount: 0 } }), "refresh failed");
-  assert.doesNotMatch(html, /TEST-SHIPPING-SECRET|Código de entrega activo/);
+  assert.doesNotMatch(html, /TEST-SHIPPING-SECRET|Clave de envío activa/);
 });
 
 test("rastreo opts into no-store and fail-closed polling", () => {
@@ -304,7 +304,7 @@ test("payments awaiting validation are discounted from the debt and keep the key
   }));
   assert.match(html, /Pago en revisión: S\/ 30\.00/);
   assert.match(html, /Saldo contraentrega<\/p><p[^>]*>S\/ 79\.00/);
-  assert.match(html, /Código de entrega bloqueado/);
+  assert.match(html, /Clave de envío bloqueada/);
   assert.doesNotMatch(html, /TEST-SHIPPING-SECRET|con<span|Pago en línea no disponible/);
 });
 
@@ -320,4 +320,13 @@ test("with the whole balance in review there is no debt nor payment offer", () =
 test("a delivered order never points to a courier code", () => {
   const html = render(fixture({ status: "ENTREGADO", hasDeliveryCode: true }));
   assert.doesNotMatch(html, /link que te enviamos por WhatsApp/);
+});
+
+test("shipping card hides the shipping code while the key is blocked", () => {
+  const shippingInfo = { shippingCode: "TEST-SHIP-CODE" };
+  const blocked = render(fixture({ shippingInfo }));
+  assert.doesNotMatch(blocked, /TEST-SHIP-CODE/);
+  assert.match(blocked, /Código de envío.*Se habilita cuando el pago total esté confirmado/);
+  const paid = render(fixture({ shippingInfo, totals: { grandTotal: 65, totalPaid: 65, pendingAmount: 0 } }));
+  assert.match(paid, /TEST-SHIP-CODE/);
 });

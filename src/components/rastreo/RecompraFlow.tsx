@@ -26,7 +26,6 @@ export default function RecompraFlow({ orderNumber, defaultAddress }: RecompraFl
   const [step, setStep] = useState<Step>(1);
   const [products, setProducts] = useState<RecompraProduct[]>([]);
   const [loadingCatalog, setLoadingCatalog] = useState(true);
-  const [catalogError, setCatalogError] = useState<string | null>(null);
   const [selected, setSelected] = useState<Record<string, boolean>>({});
   const [addressChoice, setAddressChoice] = useState<"same" | "new">("same");
   const [newAddress, setNewAddress] = useState("");
@@ -41,16 +40,13 @@ export default function RecompraFlow({ orderNumber, defaultAddress }: RecompraFl
         const res = await fetch(
           `${process.env.NEXT_PUBLIC_API_VENTAS}/tracking/${orderNumber}/recompra/catalogo`,
         );
-        if (!res.ok) {
-          if (!cancelled) setCatalogError("No pudimos cargar las ofertas.");
-          return;
-        }
+        if (!res.ok) return;
         const json = await res.json();
         if (!cancelled) {
           setProducts(Array.isArray(json) ? json : (json?.productos ?? []));
         }
       } catch {
-        if (!cancelled) setCatalogError("Error de conexión al cargar ofertas.");
+        // Sin catálogo la sección no se muestra.
       } finally {
         if (!cancelled) setLoadingCatalog(false);
       }
@@ -105,21 +101,8 @@ export default function RecompraFlow({ orderNumber, defaultAddress }: RecompraFl
     }
   };
 
-  if (loadingCatalog) {
-    return (
-      <div className="bg-white/5 backdrop-blur-lg rounded-3xl p-6 border border-white/10 text-white/50 text-sm">
-        Cargando ofertas para tu recompra...
-      </div>
-    );
-  }
-
-  if (catalogError) {
-    return (
-      <div className="bg-white/5 backdrop-blur-lg rounded-3xl p-6 border border-white/10 text-red-400 text-sm">
-        {catalogError}
-      </div>
-    );
-  }
+  // Sin ofertas (o mientras cargan, o si falla la consulta) no hay nada que ofrecer al cliente.
+  if (loadingCatalog || products.length === 0) return null;
 
   return (
     <div className="bg-gradient-to-br from-purple-600/20 to-teal-600/10 backdrop-blur-lg rounded-3xl p-6 border border-purple-500/20 space-y-4">
@@ -169,11 +152,6 @@ export default function RecompraFlow({ orderNumber, defaultAddress }: RecompraFl
               </span>
             </button>
           ))}
-          {products.length === 0 && (
-            <p className="text-white/40 text-sm">
-              No hay ofertas de recompra disponibles ahora.
-            </p>
-          )}
           <button
             onClick={() => setStep(2)}
             disabled={selectedProducts.length === 0}

@@ -582,9 +582,13 @@ export default function RastreoPage() {
               {data.shippingInfo.shippingCode && (
                 <div className="bg-white/5 rounded-2xl p-4">
                   <p className="text-white/50 text-xs mb-1">Código de envío</p>
-                  <p className="text-white font-mono font-bold text-lg">
-                    {data.shippingInfo.shippingCode}
-                  </p>
+                  {deliveryCodeBlocked ? (
+                    <p className="text-amber-200 text-sm font-medium">Se habilita cuando el pago total esté confirmado.</p>
+                  ) : (
+                    <p className="text-white font-mono font-bold text-lg">
+                      {data.shippingInfo.shippingCode}
+                    </p>
+                  )}
                 </div>
               )}
 
@@ -706,7 +710,7 @@ export default function RastreoPage() {
               Tu comprobante de Yape está en revisión
             </p>
             <p className="text-white/60 text-sm">
-              El vendedor lo confirma en un máximo de 30 minutos y tu código se activa solo.
+              El vendedor lo confirma en un máximo de 30 minutos y tu clave se activa sola.
             </p>
           </div>
         )}
@@ -723,7 +727,7 @@ export default function RastreoPage() {
                 </div>
                 <p className="text-white/70 text-sm">
                   Tu pedido puede salir a despacho con este saldo. Paga tu saldo para{" "}
-                  <span className="font-semibold text-white">habilitar tu código de entrega</span>: la entrega se
+                  <span className="font-semibold text-white">habilitar tu clave de envío</span>: la entrega se
                   hace cuando la tienda valide el pago total.
                 </p>
               </>
@@ -735,7 +739,7 @@ export default function RastreoPage() {
                 <div>
                   <p className="text-purple-100 text-sm font-semibold">Pago en revisión: S/ {inReview.toFixed(2)}</p>
                   <p className="text-purple-200 text-xs leading-snug">
-                    La tienda aún no lo valida. Tu código de entrega se habilita cuando el pago total esté validado.
+                    La tienda aún no lo valida. Tu clave de envío se habilita cuando el pago total esté validado.
                   </p>
                 </div>
               </div>
@@ -831,7 +835,7 @@ export default function RastreoPage() {
                 <p className="text-amber-200 font-semibold">Pago en línea no disponible</p>
                 <p className="text-white/70 text-sm">
                   Contacta a {data.businessName || "la tienda"} para coordinar el pago de tu pedido.
-                  Tu saldo y tu código de entrega se actualizarán cuando el pago esté confirmado.
+                  Tu saldo y tu clave de envío se actualizarán cuando el pago esté confirmado.
                 </p>
                 {businessPhone && (
                   <a
@@ -978,9 +982,9 @@ export default function RastreoPage() {
           <div className="bg-amber-500/10 border border-amber-500/20 rounded-3xl p-6 flex items-start gap-3">
             <Lock className="h-5 w-5 text-amber-300 mt-0.5 flex-shrink-0" />
             <div>
-              <p className="text-amber-200 font-semibold">Código de entrega bloqueado</p>
+              <p className="text-amber-200 font-semibold">Clave de envío bloqueada</p>
               <p className="text-white/60 text-sm mt-1">
-                Tu código se habilita cuando el pago total del pedido esté confirmado.
+                Tu clave se habilita cuando el pago total del pedido esté confirmado.
               </p>
             </div>
           </div>
@@ -992,7 +996,7 @@ export default function RastreoPage() {
             <div className="bg-green-500/10 border border-green-500/20 rounded-3xl p-6 space-y-4">
               <h3 className="text-green-300 font-semibold flex items-center gap-2">
                 <ShieldCheck className="h-5 w-5" />
-                Código de entrega activo
+                Clave de envío activa
               </h3>
               <div className="bg-black/20 border border-dashed border-green-500/30 rounded-2xl p-5 text-center">
                 <p className="text-white/40 text-[10px] uppercase tracking-widest">
