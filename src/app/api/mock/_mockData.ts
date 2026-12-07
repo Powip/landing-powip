@@ -119,9 +119,9 @@ export function buildMockTracking(orderNumber: string): TrackingData {
       agencyId: state === "recojo" ? null : "shl-cercado",
       confirmed: state !== "recojo",
     },
-    yapeDirectoEnabled: true,
-    yapeDirectNumber: "987654321",
-    yapeQrImageUrl: null,
+    paymentDestinations: [
+      { id: "mock-yape", method: "YAPE_QR", label: "Yape", holder: "Tienda demo", phone: "987654321" },
+    ],
   };
 }
 

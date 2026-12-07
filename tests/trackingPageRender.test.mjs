@@ -255,18 +255,31 @@ test("balance copy explains cash-on-delivery balance without wrong promises", ()
   assert.match(html, /Cuando Mercado\s+Pago lo aprueba, tu pago queda validado/);
 });
 
-test("a store with Mercado Pago and Yape offers both as online payment tabs", () => {
+test("a store with Mercado Pago and its own Yape offers both as payment tabs", () => {
   const html = render(fixture({
     status: "PREPARADO",
     shippingInfo: null,
     paymentCapabilities: { mercadoPago: true },
-    yapeDirectoEnabled: true,
-    yapeDirectNumber: "999123456",
+    paymentDestinations: [{ id: "d1", method: "YAPE_QR", label: "Yape", holder: "Tienda", phone: "999123456" }],
   }));
   assert.match(html, /role="tablist"/);
   assert.match(html, /role="tab"[^>]*>Mercado Pago</);
-  assert.match(html, /role="tab"[^>]*>Yape</);
-  assert.doesNotMatch(html, /¿Prefieres pagar por Yape\?/);
+  assert.match(html, /role="tab"[^>]*>Yape o cuenta</);
+});
+
+test("without Mercado Pago the store's own Yape replaces the unavailable notice", () => {
+  const html = render(fixture({
+    status: "PREPARADO",
+    shippingInfo: null,
+    paymentCapabilities: { mercadoPago: false },
+    paymentDestinations: [{ id: "d1", method: "YAPE_QR", label: "Yape", holder: "Tienda", phone: "999123456" }],
+  }));
+  assert.doesNotMatch(html, /Pago en línea no disponible|role="tablist"/);
+});
+
+test("without Mercado Pago nor own account the client is told to contact the store", () => {
+  const html = render(fixture({ status: "PREPARADO", shippingInfo: null, paymentCapabilities: { mercadoPago: false } }));
+  assert.match(html, /Pago en línea no disponible/);
 });
 
 test("a Mercado Pago payment awaiting the store hides checkout and shows it in validation", () => {

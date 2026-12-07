@@ -101,9 +101,21 @@ export interface TrackingData {
     agencyId?: string | null;
     confirmed: boolean;
   } | null;
-  yapeDirectoEnabled?: boolean;
-  yapeDirectNumber?: string | null;
-  yapeQrImageUrl?: string | null;
+  // Yape o cuentas activas de la tienda (misma configuración que cotizaciones). Solo llega con saldo por pagar.
+  paymentDestinations?: PaymentDestination[];
+}
+
+export interface PaymentDestination {
+  id: string;
+  method: "YAPE_QR" | "TRANSFERENCIA";
+  label: string;
+  holder: string;
+  phone?: string;
+  bank?: string;
+  accountNumber?: string;
+  cci?: string;
+  qrUrl?: string;
+  instructions?: string;
 }
 
 export interface Agency {
