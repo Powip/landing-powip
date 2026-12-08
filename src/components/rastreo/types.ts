@@ -1,3 +1,5 @@
+import type { TrackingBrand } from "./brand";
+
 export interface TrackingItem {
   productName: string;
   quantity: number;
@@ -48,6 +50,8 @@ export interface TrackingData {
   courier?: string | null;
   businessName?: string;
   businessPhone?: string | null;
+  /** Aspecto de la empresa (logo, colores, nombre). null o ausente = rastreo de Powip. */
+  brand?: TrackingBrand | null;
   // Only the backend can confirm that this order has a working payment flow.
   // Older responses omit this field and must not offer an unimplemented checkout.
   paymentCapabilities?: {

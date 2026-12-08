@@ -32,6 +32,7 @@ function load(filename, dependencies, globals = {}) {
 const state = load("../src/components/rastreo/clientState.ts", {});
 const codes = load("../src/components/rastreo/deliveryCode.ts", {});
 const amounts = load("../src/components/rastreo/amounts.ts", {});
+const brandHelpers = load("../src/components/rastreo/brand.ts", {});
 const emptyComponent = () => null;
 
 function fixture(overrides = {}) {
@@ -118,6 +119,7 @@ function harness(data) {
     "@/components/rastreo/clientState": state,
     "@/components/rastreo/deliveryCode": codes,
     "@/components/rastreo/amounts": amounts,
+    "@/components/rastreo/brand": brandHelpers,
     "@/components/rastreo/AgencyPicker": { default: emptyComponent, __esModule: true },
     "@/components/rastreo/YapePanel": { default: emptyComponent, __esModule: true },
     "@/components/rastreo/ReceiptConfirm": { default: emptyComponent, receiptBody: () => null, __esModule: true },

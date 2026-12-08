@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { useParams, useSearchParams } from "next/navigation";
 import {
   Package,
@@ -26,6 +26,7 @@ import {
   shouldStopTrackingPolling,
 } from "@/components/rastreo/deliveryCode";
 import { reviewAmounts, totalBreakdown } from "@/components/rastreo/amounts";
+import { brandCssVars, brandInitials, readTrackingBrand } from "@/components/rastreo/brand";
 import AgencyPicker from "@/components/rastreo/AgencyPicker";
 import YapePanel from "@/components/rastreo/YapePanel";
 import ReceiptConfirm from "@/components/rastreo/ReceiptConfirm";
@@ -329,6 +330,9 @@ export default function RastreoPage() {
   }
 
   const clientState = resolveClientState(data);
+  // Marca de la empresa (solo aspecto). Sin marca el rastreo se ve igual que siempre.
+  const brand = readTrackingBrand(data.brand);
+  const brandName = brand ? brand.displayName || data.businessName || "" : "";
   const isDelivered = clientState === "cobrado";
   const isCancelled = clientState === "anulado";
   const deliveryCode = getVisibleDeliveryCode(data);
@@ -363,16 +367,46 @@ export default function RastreoPage() {
       : null;
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-900 via-purple-900 to-slate-900">
+    <div
+      className="min-h-screen bg-gradient-to-br from-slate-900 via-purple-900 to-slate-900"
+      data-rastreo-brand={brand?.theme}
+      style={brand ? (brandCssVars(brand) as CSSProperties) : undefined}
+    >
       {/* Header */}
       <header className="bg-black/20 backdrop-blur-lg border-b border-white/10">
-        <div className="max-w-2xl mx-auto px-4 py-4 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Package className="h-6 w-6 text-purple-400" />
-            <span className="font-semibold text-white">
-              Seguimiento de Pedido
-            </span>
-          </div>
+        <div className="max-w-2xl mx-auto px-4 py-4 flex items-center justify-between gap-3">
+          {brand ? (
+            <div className="flex items-center gap-3 min-w-0">
+              {brand.logoUrl ? (
+                // Logo firmado del storage privado (vence): no pasa por el optimizador de imágenes.
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={brand.logoUrl}
+                  alt={brandName ? `Logo de ${brandName}` : "Logo de la tienda"}
+                  className="h-10 w-10 rounded-xl object-contain bg-white/10 flex-shrink-0"
+                  referrerPolicy="no-referrer"
+                />
+              ) : (
+                <span
+                  aria-hidden="true"
+                  className="h-10 w-10 rounded-xl bg-purple-500 flex items-center justify-center font-bold text-sm text-white flex-shrink-0"
+                >
+                  {brandInitials(brandName) || <Package className="h-5 w-5" />}
+                </span>
+              )}
+              <div className="min-w-0">
+                {brandName && <p className="font-semibold text-white truncate">{brandName}</p>}
+                <p className="text-xs text-white/60">Seguimiento de pedido</p>
+              </div>
+            </div>
+          ) : (
+            <div className="flex items-center gap-2">
+              <Package className="h-6 w-6 text-purple-400" />
+              <span className="font-semibold text-white">
+                Seguimiento de Pedido
+              </span>
+            </div>
+          )}
           <span className="text-sm font-mono text-purple-300 bg-purple-500/20 px-3 py-1 rounded-full">
             {data.orderNumber}
           </span>
