@@ -25,6 +25,10 @@ interface OrderDetailProps {
   onRequestRelease: () => Promise<Outcome>;
   /** La tienda ya liberó: abre la hoja de foto para entregar sin código. */
   onDeliverReleased: () => void;
+  /** false = la tienda no pide el código del cliente (ajuste por empresa). Por defecto se pide, como siempre. */
+  requireCode?: boolean;
+  /** Sin código: abre la hoja de foto para confirmar la entrega. */
+  onDeliverNoCode?: () => void;
   /** Entrega validada: la tienda revisa cada entrega; medios de pago del negocio para cobrar. */
   reviewMode?: boolean;
   payTo?: RepartidorPayTo | null;
@@ -82,6 +86,8 @@ export default function OrderDetail({
   onEnterCode,
   onRequestRelease,
   onDeliverReleased,
+  requireCode = true,
+  onDeliverNoCode = () => undefined,
   reviewMode = false,
   payTo = null,
 }: OrderDetailProps) {
@@ -89,8 +95,15 @@ export default function OrderDetail({
   const [error, setError] = useState<string | null>(null);
   const closed = order.status === "DELIVERED" || order.cancelled;
   const { state, releaseStatus, attemptsLeft } = order.code;
+  const noCodeMode = !requireCode;
   const released = releaseStatus === "APPROVED" && state === "ready";
-  const canAskRelease = !closed && (state === "ready" || state === "locked") && releaseStatus !== "REQUESTED" && !released;
+  const canAskRelease = !noCodeMode && !closed && (state === "ready" || state === "locked") && releaseStatus !== "REQUESTED" && !released;
+  const viaText =
+    order.deliveredVia === "OWNER_RELEASE"
+      ? "Liberada por la tienda, sin código."
+      : order.deliveredVia === "NO_CODE"
+        ? "Entregada sin código: la tienda no lo pide."
+        : "Confirmada con el código del cliente.";
   // Parte 4: con saldo sin cubrir el servidor no acepta el código; primero se registra el cobro.
   const mustCollect = !order.cancelled && order.needsCollection;
   const payments = order.driverPayments ?? [];
@@ -181,13 +194,13 @@ export default function OrderDetail({
 
           {order.status === "DELIVERED" && reviewMode && order.reviewStatus === "PENDING" && (
             <Box tone="warn" icon={<Clock className="h-4 w-4" />} title="Entregado, por validar">
-              {order.deliveredVia === "OWNER_RELEASE" ? "Liberada por la tienda, sin código." : "Confirmada con el código del cliente."} La
+              {viaText} La
               tienda revisa la foto y los datos de la entrega antes de darla por cerrada.
             </Box>
           )}
           {order.status === "DELIVERED" && !(reviewMode && order.reviewStatus === "PENDING") && (
             <Box tone="ok" icon={<CheckCircle2 className="h-4 w-4" />} title={reviewMode && order.reviewStatus === "APPROVED" ? "Entrega conforme" : "Entrega registrada"}>
-              {order.deliveredVia === "OWNER_RELEASE" ? "Liberada por la tienda, sin código." : "Confirmada con el código del cliente."}
+              {viaText}
               {reviewMode && order.reviewStatus === "APPROVED" ? " La tienda la revisó y la dio por buena." : ""}
             </Box>
           )}
@@ -198,7 +211,22 @@ export default function OrderDetail({
             </Box>
           )}
 
-          {!closed && released && (
+          {!closed && noCodeMode && (
+            <>
+              <button
+                type="button"
+                onClick={onDeliverNoCode}
+                disabled={busy !== null || mustCollect}
+                className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#4C2FB5] px-4 py-3 text-sm font-semibold text-white disabled:opacity-40"
+              >
+                <CheckCircle2 className="h-4 w-4" />
+                Confirmar entrega
+              </button>
+              {mustCollect && <p className="text-center text-xs text-[#6B7280]">Primero registra el cobro.</p>}
+            </>
+          )}
+
+          {!closed && !noCodeMode && released && (
             <>
               <Box tone="info" icon={<ShieldCheck className="h-4 w-4" />} title="La tienda liberó esta entrega">
                 Puedes entregar sin el código del cliente.
@@ -215,7 +243,7 @@ export default function OrderDetail({
             </>
           )}
 
-          {!closed && !released && state === "ready" && (
+          {!closed && !noCodeMode && !released && state === "ready" && (
             <>
               <button
                 type="button"
@@ -235,25 +263,25 @@ export default function OrderDetail({
             </>
           )}
 
-          {!closed && state === "locked" && (
+          {!closed && !noCodeMode && state === "locked" && (
             <Box tone="error" icon={<Lock className="h-4 w-4" />} title="Código bloqueado">
               Se escribió mal 5 veces. Solo la tienda puede liberar esta entrega.
             </Box>
           )}
 
-          {!closed && state === "missing" && (
+          {!closed && !noCodeMode && state === "missing" && (
             <Box tone="warn" icon={<KeyRound className="h-4 w-4" />} title="Este pedido no tiene código">
               Avisa a la tienda para que se lo envíe al cliente o libere la entrega.
             </Box>
           )}
 
-          {!closed && releaseStatus === "REQUESTED" && (
+          {!closed && !noCodeMode && releaseStatus === "REQUESTED" && (
             <Box tone="warn" icon={<Clock className="h-4 w-4" />} title="Esperando a la tienda">
               Pediste entregar sin código. {state === "ready" ? "Si el cliente encuentra su código, puedes usarlo igual." : ""}
             </Box>
           )}
 
-          {!closed && releaseStatus === "REJECTED" && state !== "locked" && (
+          {!closed && !noCodeMode && releaseStatus === "REJECTED" && state !== "locked" && (
             <Box tone="error" icon={<XCircle className="h-4 w-4" />} title="La tienda no liberó la entrega">
               Pide al cliente su código de entrega.
             </Box>

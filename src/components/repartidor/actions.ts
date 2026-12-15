@@ -80,7 +80,7 @@ export async function sendAction(
 // Parte 3: código de entrega. Estas acciones NO van a la cola sin señal: el código se valida en el servidor
 // (diseño, sección 10), así que sin conexión se avisa y el repartidor reintenta.
 
-export type CodeAction = "validar" | "release-request" | "deliver-released";
+export type CodeAction = "validar" | "release-request" | "deliver-released" | "deliver-no-code";
 
 const SERVER_DOWN = "No se pudo registrar ahora. Intenta de nuevo en un momento.";
 export const NEED_SIGNAL = "Necesitas señal para validar el código. Intenta de nuevo cuando tengas conexión.";
