@@ -73,6 +73,8 @@ export interface RepPortalState {
   requestRelease: (order: OrderRef) => Promise<CodeResult<{ orderId: string; releaseStatus: "REQUESTED" }>>;
   /** Marca entregado un pedido que la tienda liberó. */
   deliverReleased: (order: OrderRef, photo: Blob) => Promise<CodeResult<RepartidorDelivered>>;
+  /** La tienda no pide el código: entrega con foto (el cobro sigue siendo obligatorio; el servidor lo valida). */
+  deliverNoCode: (order: OrderRef, photo: Blob) => Promise<CodeResult<RepartidorDelivered>>;
   /**
    * Parte 5: cierra el día. Solo con señal. Usa la misma Idempotency-Key hasta que el cierre pasa: un reintento tras
    * un corte recibe la primera respuesta sin cerrar dos veces (el servidor no guarda los rechazos de validación).
@@ -288,7 +290,7 @@ export function useRepPortal(token: string, apiBase: string | undefined): RepPor
 
   // Entregas: llevan la foto obligatoria, así que van en multipart (el servidor la exige antes de contar el código).
   const deliveryAction = useCallback(
-    async (action: "validar" | "deliver-released", order: OrderRef, fields: Record<string, string>, photo: Blob): Promise<CodeResult<RepartidorDelivered>> => {
+    async (action: "validar" | "deliver-released" | "deliver-no-code", order: OrderRef, fields: Record<string, string>, photo: Blob): Promise<CodeResult<RepartidorDelivered>> => {
       if (!apiBase) return { ok: false, status: 0, message: "Portal sin configurar." };
       if (typeof navigator !== "undefined" && navigator.onLine === false) {
         setOffline(true);
@@ -318,6 +320,11 @@ export function useRepPortal(token: string, apiBase: string | undefined): RepPor
   );
   const deliverReleased = useCallback<RepPortalState["deliverReleased"]>(
     (order, photo) => deliveryAction("deliver-released", order, {}, photo),
+    [deliveryAction],
+  );
+
+  const deliverNoCode = useCallback<RepPortalState["deliverNoCode"]>(
+    (order, photo) => deliveryAction("deliver-no-code", order, {}, photo),
     [deliveryAction],
   );
 
@@ -393,6 +400,7 @@ export function useRepPortal(token: string, apiBase: string | undefined): RepPor
     validateCode,
     requestRelease,
     deliverReleased,
+    deliverNoCode,
     closeDay,
     deposit,
   };

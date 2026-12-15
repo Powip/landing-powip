@@ -101,7 +101,7 @@ export interface RepartidorDriverPayment {
   status: "PENDING" | "PAID" | "REJECTED" | "QUEUED";
 }
 
-export type RepartidorDeliveredVia = "CODE" | "OWNER_RELEASE";
+export type RepartidorDeliveredVia = "CODE" | "OWNER_RELEASE" | "NO_CODE";
 export type RepartidorReleaseStatus = "NONE" | "REQUESTED" | "APPROVED" | "REJECTED";
 
 export interface RepartidorCodeState {
@@ -136,6 +136,8 @@ export interface RepartidorLink {
     allowVoucher: boolean;
     allowCash: boolean;
     requireDeliveryPhoto: boolean;
+  /** false = la tienda no pide el código del cliente: se confirma con la foto. Ausente = se pide (como siempre). */
+  requireDeliveryCode?: boolean;
   };
   totals: { orders: number; delivered: number };
   orders: RepartidorOrder[];

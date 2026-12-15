@@ -234,6 +234,71 @@ test("detalle: rechazo de la tienda y pedido sin código", () => {
   assert.doesNotMatch(missing, /Confirmar entrega/);
 });
 
+// ---------------------------------------------------------------------------------------------------------------
+// Código de entrega opcional (ajuste por empresa)
+// ---------------------------------------------------------------------------------------------------------------
+
+function detailNoCode(overrides = {}, props = {}) {
+  return renderToStaticMarkup(React.createElement(orderDetail.default, {
+    order: order(overrides), showCollectAmount: true, allowVoucher: true, allowCash: true, onCollect: () => {},
+    onBack: () => {}, onFailed: () => {},
+    onEnterCode: () => {}, onRequestRelease: async () => ({ ok: true }), onDeliverReleased: async () => ({ ok: true }),
+    requireCode: false, onDeliverNoCode: () => {}, ...props,
+  }));
+}
+
+test("sin código: «Confirmar entrega» queda y desaparecen «El cliente no tiene su código» y los avisos de código", () => {
+  const html = detailNoCode();
+  assert.match(html, /Confirmar entrega/);
+  assert.match(html, /No pude entregar/);
+  assert.doesNotMatch(html, /El cliente no tiene su código|Código bloqueado|Te quedan|Esperando a la tienda/);
+  const locked = detailNoCode({ code: { state: "locked", releaseStatus: "NONE", attemptsLeft: 0 } });
+  assert.match(locked, /Confirmar entrega/);
+  assert.doesNotMatch(locked, /Código bloqueado|Pedir a la tienda que libere/);
+  const missing = detailNoCode({ code: { state: "missing", releaseStatus: "NONE", attemptsLeft: 5 } });
+  assert.match(missing, /Confirmar entrega/);
+  assert.doesNotMatch(missing, /Este pedido no tiene código/);
+});
+
+test("sin código: el cobro sigue siendo obligatorio (botón bloqueado y «Primero registra el cobro»)", () => {
+  const html = detailNoCode({ needsCollection: true, uncoveredAmount: 65 });
+  assert.match(html, /Cobrar S\/ 65\.00/);
+  assert.match(html, /Primero registra el cobro/);
+  assert.match(html, /<button[^>]*disabled[^>]*>(?:(?!<\/button>)[\s\S])*Confirmar entrega/);
+});
+
+test("con código (por defecto) el detalle no cambia aunque llegue requireCode:true", () => {
+  const html = detailNoCode({}, { requireCode: true });
+  assert.match(html, /El cliente no tiene su código/);
+  assert.match(html, /Confirmar entrega/);
+});
+
+test("sin código: pedido entregado dice que se entregó sin código", () => {
+  const done = detailNoCode({ status: "DELIVERED", deliveredVia: "NO_CODE", code: { state: "used", releaseStatus: "NONE", attemptsLeft: 5 } });
+  assert.match(done, /Entregada sin código: la tienda no lo pide/);
+  assert.doesNotMatch(done, /Confirmada con el código del cliente/);
+});
+
+test("sin código: la página muestra «Confirmar entrega» al abrir el pedido y sigue pidiendo código si el ajuste no llega", () => {
+  const off = render(link({ config: { showCollectAmount: true, allowVoucher: true, allowCash: true, requireDeliveryPhoto: false, requireDeliveryCode: false } }));
+  assert.doesNotMatch(off, /código/i);
+  const on = render(link({ config: { showCollectAmount: true, allowVoucher: true, allowCash: true, requireDeliveryPhoto: false } }));
+  assert.doesNotMatch(on, /Confirmar entrega/);
+});
+
+test("sin código: la hoja de foto se llama «Confirmar entrega» y no habla de liberación", () => {
+  const html = renderToStaticMarkup(React.createElement(releasedSheet.default, {
+    order: order(), onClose: () => {}, onSubmit: async () => ({ ok: true }), onDelivered: () => {}, noCodeRequired: true,
+  }));
+  assert.match(html, /<h2[^>]*>Confirmar entrega<\/h2>/);
+  assert.doesNotMatch(html, /Entregar sin código/);
+  assert.match(html, /Foto de la entrega \(obligatoria\)/);
+});
+
+test("sin código: la acción usa la ruta deliver-no-code del servidor", () => {
+  assert.equal(actions.codeActionUrl("http://api", "TOK", "deliver-no-code", "o-1"), "http://api/rep/TOK/orders/o-1/deliver-no-code");
+});
+
 test("hoja del código: 4 casillas numéricas y botón «Confirmar entrega»", () => {
   const html = renderToStaticMarkup(React.createElement(codeSheet.default, {
     order: order(), onClose: () => {}, onSubmit: async () => ({ ok: true }), onDelivered: () => {},

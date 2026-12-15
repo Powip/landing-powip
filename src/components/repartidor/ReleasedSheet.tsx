@@ -13,10 +13,12 @@ interface ReleasedSheetProps {
   onDelivered: (result: RepartidorDelivered) => void;
   /** Entrega validada: guarda la ubicación del celular junto a la foto. */
   withLocation?: boolean;
+  /** La tienda no pide código: la hoja se llama «Confirmar entrega» y no habla de liberación. */
+  noCodeRequired?: boolean;
 }
 
 // «Entregar (liberado por la tienda)»: sin código, pero con la misma foto obligatoria de la entrega.
-export default function ReleasedSheet({ order, onClose, onSubmit, onDelivered, withLocation = false }: ReleasedSheetProps) {
+export default function ReleasedSheet({ order, onClose, onSubmit, onDelivered, withLocation = false, noCodeRequired = false }: ReleasedSheetProps) {
   const [photo, setPhoto] = useState<Blob | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -36,7 +38,7 @@ export default function ReleasedSheet({ order, onClose, onSubmit, onDelivered, w
       <div className="max-h-[92vh] w-full max-w-md overflow-y-auto rounded-t-2xl bg-white p-4 pb-6 font-sans">
         <div className="mb-4 flex items-start justify-between gap-3">
           <div>
-            <h2 id="released-title" className="font-heading text-lg font-bold text-[#1F2937]">Entregar sin código</h2>
+            <h2 id="released-title" className="font-heading text-lg font-bold text-[#1F2937]">{noCodeRequired ? "Confirmar entrega" : "Entregar sin código"}</h2>
             <p className="text-xs text-[#6B7280]">
               {order.orderNumber} · {order.customerName}
             </p>

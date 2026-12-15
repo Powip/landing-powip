@@ -118,6 +118,8 @@ export default function RepartidorPage() {
 
   // Entrega validada (solo links con revisión de la tienda): efectivo a rendir con comprobante y medios de pago del negocio.
   const reviewMode = Boolean(data.reviewMode);
+  // Ajuste de la tienda: sin el campo (servidor viejo) se pide el código, como siempre.
+  const requireCode = data.config.requireDeliveryCode !== false;
   const payTo: RepartidorPayTo | null = reviewMode ? (data.payTo ?? null) : null;
   const cashDeposit: RepartidorCashDeposit | null = reviewMode ? (data.cashDeposit ?? null) : null;
   const depositSheet = depositing && cashDeposit && (
@@ -234,7 +236,8 @@ export default function RepartidorPage() {
       order={releasingOrder}
       withLocation={reviewMode}
       onClose={() => setReleasingId(null)}
-      onSubmit={(photo) => portal.deliverReleased(releasingOrder, photo)}
+      noCodeRequired={!requireCode}
+      onSubmit={(photo) => (requireCode ? portal.deliverReleased(releasingOrder, photo) : portal.deliverNoCode(releasingOrder, photo))}
       onDelivered={() => {
         setReleasingId(null);
         showConfirmed(releasingOrder);
@@ -256,7 +259,7 @@ export default function RepartidorPage() {
         setNotice(
           result.kind === "queued"
             ? `Sin señal: el cobro de ${collectingOrder.orderNumber} quedó guardado y se enviará al volver la conexión.`
-            : `${what} · por validar. Ya puedes pedir el código al cliente.`,
+            : `${what} · por validar. ${requireCode ? "Ya puedes pedir el código al cliente." : "Ya puedes confirmar la entrega."}`,
         );
       }}
     />
@@ -316,6 +319,8 @@ export default function RepartidorPage() {
             return toOutcome(result);
           }}
           onDeliverReleased={() => setReleasingId(openOrder.orderId)}
+          requireCode={requireCode}
+          onDeliverNoCode={() => setReleasingId(openOrder.orderId)}
           reviewMode={reviewMode}
           payTo={payTo}
         />
