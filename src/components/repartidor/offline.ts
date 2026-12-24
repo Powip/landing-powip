@@ -23,10 +23,12 @@ export interface QueuedFailed {
   orderNumber: string;
   reason: RepartidorFailureReason;
   note: string | null;
-  /** Foto ya comprimida, como data URL (se pierde si no cabe en el almacenamiento). */
+  /** Foto ya comprimida, como data URL. */
   photo: string | null;
   /** Entrega validada: hora y ubicación de la foto (`photoMetaFields`). */
   meta?: Record<string, string>;
+  /** La foto está en `photoStore` con la llave de la acción (no ocupa localStorage). */
+  photoStored?: boolean;
   createdAt: string;
 }
 
@@ -44,6 +46,8 @@ export interface QueuedCollect {
   photo: string | null;
   /** Entrega validada: hora y ubicación de la foto (`photoMetaFields`). */
   meta?: Record<string, string>;
+  /** La foto está en `photoStore` con la llave de la acción (no ocupa localStorage). */
+  photoStored?: boolean;
   createdAt: string;
 }
 
@@ -89,8 +93,9 @@ export function readQueue(store: KeyValueStore, token: string): QueuedAction[] {
   return Array.isArray(queue) ? queue : [];
 }
 
-/** Guarda la cola. Si la foto no cabe, se guarda sin ella antes que perder la acción. */
-export function saveQueue(store: KeyValueStore, token: string, queue: QueuedAction[]) {
+/** Guarda la cola. Las fotos van a `photoStore`; si una quedó acá y no cabe, se guarda la acción sin ella. */
+export function saveQueue(store: KeyValueStore, token: string, actions: QueuedAction[]) {
+  const queue = actions.map((action) => (action.photoStored ? { ...action, photo: null } : action));
   try {
     if (queue.length === 0) store.removeItem(queueKey(token));
     else store.setItem(queueKey(token), JSON.stringify(queue));

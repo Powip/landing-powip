@@ -35,15 +35,18 @@ const actions = load("../src/components/repartidor/actions.ts", {}, { FormData, 
 const photoMeta = load("../src/components/repartidor/photoMeta.ts", {}, { WeakMap, Promise, Number, Date, setTimeout, clearTimeout });
 const payToBlock = load("../src/components/repartidor/PayToBlock.tsx", { "./format": format });
 const orderDetail = load("../src/components/repartidor/OrderDetail.tsx", { "./OrderCard": orderCard, "./format": format, "./PayToBlock": payToBlock });
-const failedSheet = load("../src/components/repartidor/FailedSheet.tsx", { "./actions": actions, "./format": format });
-const deliveryPhotoField = load("../src/components/repartidor/DeliveryPhotoField.tsx", { "./actions": actions, "./photoMeta": photoMeta });
+const photoPicker = load("../src/components/repartidor/PhotoPicker.tsx", { "./actions": actions, "./photoMeta": photoMeta });
+const photoFailures = load("../src/components/repartidor/photoFailures.ts", {});
+const deliveredPhoto = load("../src/components/repartidor/DeliveredPhoto.tsx", { "./PhotoPicker": photoPicker });
+const failedSheet = load("../src/components/repartidor/FailedSheet.tsx", { "./PhotoPicker": photoPicker, "./format": format });
+const deliveryPhotoField = load("../src/components/repartidor/DeliveryPhotoField.tsx", { "./PhotoPicker": photoPicker });
 const codeSheet = load("../src/components/repartidor/CodeSheet.tsx", { "./DeliveryPhotoField": deliveryPhotoField });
 const releasedSheet = load("../src/components/repartidor/ReleasedSheet.tsx", { "./DeliveryPhotoField": deliveryPhotoField });
 const collectSheet = load("../src/components/repartidor/CollectSheet.tsx", {
-  "./actions": actions, "./format": format, "./PayToBlock": payToBlock, "./photoMeta": photoMeta,
+  "./PhotoPicker": photoPicker, "./format": format, "./PayToBlock": payToBlock,
 });
 const depositSheet = load("../src/components/repartidor/DepositSheet.tsx", {
-  "./actions": actions, "./format": format, "./PayToBlock": payToBlock, "./photoMeta": photoMeta, "./CollectSheet": collectSheet,
+  "./PhotoPicker": photoPicker, "./format": format, "./PayToBlock": payToBlock, "./CollectSheet": collectSheet,
 });
 const closeDaySheet = load("../src/components/repartidor/CloseDaySheet.tsx", { "./format": format });
 let resource;
@@ -58,6 +61,8 @@ const page = load("../src/app/rep/[token]/page.tsx", {
   "@/components/repartidor/CollectSheet": collectSheet,
   "@/components/repartidor/CloseDaySheet": closeDaySheet,
   "@/components/repartidor/DepositSheet": depositSheet,
+  "@/components/repartidor/DeliveredPhoto": deliveredPhoto,
+  "@/components/repartidor/PhotoPicker": photoPicker,
   "@/components/repartidor/format": format,
   "@/components/repartidor/useRepPortal": {
     NOT_FOUND: "Este link no existe o ya no está disponible.",
@@ -94,7 +99,8 @@ function link(overrides = {}) {
 
 function render(data, error = null, extra = {}) {
   resource = {
-    data, loading: false, error, offline: false, savedAt: null, pending: 0, rejected: [],
+    data, loading: false, error, offline: false, savedAt: null, pending: 0, photosPending: 0, rejected: [],
+    retryPhotos: () => {}, addPhoto: async () => {}, reportPhotoFailure: () => {},
     dismissRejected: () => {}, markFailed: async () => ({ kind: "sent" }), ...extra,
   };
   return renderToStaticMarkup(React.createElement(page));
@@ -315,7 +321,7 @@ test("foto de entrega obligatoria: el código y el botón quedan bloqueados hast
     order: order(), onClose: () => {}, onSubmit: async () => ({ ok: true }), onDelivered: () => {},
   }));
   assert.match(html, /Foto de la entrega \(obligatoria\)/);
-  assert.match(html, /Tomar foto de la entrega/);
+  assert.match(html, /Tomar foto[\s\S]*Elegir de galería[\s\S]*No puedo tomar la foto/);
   assert.equal(html.match(/<input[^>]*type="text"[^>]*disabled/g)?.length, 4);
   assert.match(html, /<button[^>]*disabled[^>]*>Confirmar entrega|<button[^>]*disabled=""[^>]*>[^<]*Confirmar entrega/);
   const released = renderToStaticMarkup(React.createElement(releasedSheet.default, {
@@ -377,7 +383,7 @@ test("hoja «No pude entregar»: 5 motivos, nota y foto", () => {
   for (const label of ["No contesta", "Dirección errada", "Rechazó el pedido", "Pidió reprogramar", "Otro motivo"]) {
     assert.match(html, new RegExp(label));
   }
-  assert.match(html, /Tomar o elegir foto/);
+  assert.match(html, /Tomar foto[\s\S]*Elegir de galería/);
   assert.match(html, /Registrar no entregado/);
 });
 
@@ -461,7 +467,7 @@ test("parte 4: cobros registrados con su estado; sin saldo ya se puede confirmar
 test("hoja de cobro: voucher con medio, monto, cámara y «Enviar»; efectivo con monto", () => {
   const props = { order: order({ needsCollection: true, uncoveredAmount: 65 }), onClose: () => {}, onSubmit: async () => ({ kind: "sent" }), onDone: () => {} };
   const voucher = renderToStaticMarkup(React.createElement(collectSheet.default, { ...props, kind: "VOUCHER" }));
-  for (const label of ["Yape", "Plin", "Transferencia", "Tomar foto del voucher", "Enviar"]) assert.match(voucher, new RegExp(label));
+  for (const label of ["Yape", "Plin", "Transferencia", "Foto del voucher", "Tomar foto", "Elegir de galería", "Enviar"]) assert.match(voucher, new RegExp(label));
   assert.match(voucher, /accept="image\/\*"/);
   assert.match(voucher, /capture="environment"/);
   assert.match(voucher, /value="65"/);
@@ -534,12 +540,12 @@ test("envío: Idempotency-Key, multipart y clasificación de la respuesta", asyn
   assert.equal(call.init.body.get("note"), "Portón cerrado");
   assert.equal(call.init.body.get("photo").type, "image/jpeg");
   const offlineResult = await actions.sendAction(async () => { throw new TypeError("Failed to fetch"); }, "http://api", "TOK", action);
-  assert.deepEqual({ ...offlineResult }, { kind: "retry" });
+  assert.deepEqual({ ...offlineResult }, { kind: "retry", status: 0 });
   const down = await actions.sendAction(async () => new Response("", { status: 503 }), "http://api", "TOK", action);
-  assert.deepEqual({ ...down }, { kind: "retry" });
+  assert.deepEqual({ ...down }, { kind: "retry", status: 503 });
   const rejected = await actions.sendAction(
     async () => new Response(JSON.stringify({ message: "Este link ya no está activo." }), { status: 409 }), "http://api", "TOK", action);
-  assert.deepEqual({ ...rejected }, { kind: "rejected", message: "Este link ya no está activo." });
+  assert.deepEqual({ ...rejected }, { kind: "rejected", message: "Este link ya no está activo.", status: 409 });
   const hidden = await actions.sendAction(
     async () => new Response(JSON.stringify({ message: "Bad Request Exception" }), { status: 400 }), "http://api", "TOK", action);
   assert.equal(hidden.kind, "rejected");
@@ -551,7 +557,7 @@ test("pedido reasignado o devuelto a preparado mientras no había señal: el 404
     reason: "OTRO", note: null, photo: null };
   const stale = await actions.sendAction(
     async () => new Response(JSON.stringify({ message: "Este pedido no está en tu ruta." }), { status: 404 }), "http://api", "TOK", action);
-  assert.deepEqual({ ...stale }, { kind: "rejected", message: "Este pedido no está en tu ruta." });
+  assert.deepEqual({ ...stale }, { kind: "rejected", message: "Este pedido no está en tu ruta.", status: 404 });
 });
 
 // Parte 5: cierre del día.
@@ -750,4 +756,65 @@ test("entrega validada: los datos de la foto viajan con ella (hora del celular y
   const noGps = new Blob(["y"]);
   photoMeta.rememberPhotoMeta(noGps, { takenAt: null, latitude: null, longitude: null, accuracy: null });
   assert.deepEqual({ ...photoMeta.photoMetaFields(noGps) }, {});
+});
+
+// FEAT-43 T5: la foto sube aparte de la entrega.
+const deliveredOrder = (overrides) => order({ orderId: "o-2", orderNumber: "ORD-000006", status: "DELIVERED", ...overrides });
+
+test("foto por subir: avisa en la tarjeta y no deja cerrar el día", () => {
+  const html = render(link({ orders: [deliveredOrder({ photoWaiting: true, photo: { state: "PENDING", reason: null } })] }));
+  assert.match(html, /La foto se está subiendo\. No cierres el link\./);
+  assert.match(html, /Reintentar ahora/);
+  assert.match(html, /disabled=""[^>]*>[\s\S]*Finalizar ruta/);
+  assert.match(html, /Falta subir la foto de ORD-000006\./);
+});
+
+test("foto perdida o rechazada: pide otra con el motivo; con foto o con motivo de la tienda no molesta", () => {
+  const rejected = render(link({ orders: [deliveredOrder({ photo: { state: "PENDING", reason: null }, photoError: "La foto pesa demasiado." })] }));
+  assert.match(rejected, /La foto no se guardó: La foto pesa demasiado\./);
+  assert.match(rejected, /delivered-photo-gallery/);
+  for (const state of ["OK", "NONE"]) {
+    const fine = render(link({ orders: [deliveredOrder({ photo: { state, reason: null } })] }));
+    assert.doesNotMatch(fine, /rep-photo-|Falta subir/);
+  }
+});
+
+test("link cerrado con fotos por subir: pide no cerrar la página", () => {
+  const closing = { closedBy: "USER", closedAt: "", delivered: 1, failed: 0, pending: 0, cashExpected: null, cashDeclared: null };
+  const html = render(link({ active: false, status: "CLOSED", orders: [], closing }), null, { photosPending: 2 });
+  assert.match(html, /Faltan subir 2 fotos\. No cierres esta página\./);
+});
+
+test("entrega con la foto pendiente: el envío no lleva archivo", async () => {
+  let body;
+  await actions.postForm(async (_url, init) => { body = init.body; return new Response("{}"); }, "u", "k", { photoPending: "true" }, null);
+  assert.equal(body.get("photoPending"), "true");
+  assert.equal(body.get("photo"), null);
+  assert.equal(actions.photoUrl("http://api", "TOK", "o-1"), "http://api/rep/TOK/orders/o-1/photo");
+});
+
+test("cola: la foto guardada aparte no ocupa localStorage", () => {
+  const store = memoryStore();
+  offline.saveQueue(store, "T", [{ key: "k", photo: "data:image/jpeg;base64,AAAA", photoStored: true }]);
+  const [saved] = offline.readQueue(store, "T");
+  assert.equal(saved.photo, null);
+  assert.equal(saved.photoStored, true);
+});
+
+test("fallas de fotos: esperan sin señal, se mandan una vez y nunca lanzan", async () => {
+  const store = memoryStore();
+  photoFailures.queueFailure(store, "T", { orderId: "o-1", kind: "entrega", step: "subir", httpStatus: 0 }, "k1");
+  await photoFailures.sendFailures(async () => { throw new TypeError("Failed to fetch"); }, "http://api", store, "T");
+  assert.equal(photoFailures.readFailures(store, "T").length, 1);
+  const calls = [];
+  await photoFailures.sendFailures(async (url, init) => { calls.push({ url, init }); return new Response("{}"); }, "http://api", store, "T");
+  assert.equal(calls[0].url, "http://api/rep/T/photo-failures");
+  assert.equal(calls[0].init.headers["Idempotency-Key"], "k1");
+  assert.deepEqual(JSON.parse(calls[0].init.body), { orderId: "o-1", kind: "entrega", step: "subir", httpStatus: 0 });
+  assert.equal(photoFailures.readFailures(store, "T").length, 0);
+});
+
+test("tamaño de la foto en palabras simples", () => {
+  assert.equal(photoPicker.photoSize(3.2 * 1024 * 1024), "3.2 MB");
+  assert.equal(photoPicker.photoSize(287 * 1024), "287 KB");
 });

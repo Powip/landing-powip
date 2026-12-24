@@ -1,11 +1,10 @@
 "use client";
 
 import { useState } from "react";
-import { Banknote, Camera, Loader2, Smartphone, X } from "lucide-react";
-import { compressPhoto } from "./actions";
+import { Banknote, Loader2, Smartphone, X } from "lucide-react";
 import { money } from "./format";
 import PayToBlock from "./PayToBlock";
-import { readPhotoMeta, rememberPhotoMeta } from "./photoMeta";
+import PhotoPicker from "./PhotoPicker";
 import type { RepartidorCollectKind, RepartidorOrder, RepartidorPayTo, RepartidorVoucherMethod } from "./types";
 import type { ActionResult } from "./useRepPortal";
 
@@ -49,7 +48,6 @@ export default function CollectSheet({ order, kind, onClose, onSubmit, onDone, p
   const [amountText, setAmountText] = useState(showAmount ? String(order.uncoveredAmount) : "");
   const [method, setMethod] = useState<RepartidorVoucherMethod | null>(null);
   const [photo, setPhoto] = useState<Blob | null>(null);
-  const [preview, setPreview] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -60,20 +58,6 @@ export default function CollectSheet({ order, kind, onClose, onSubmit, onDone, p
     : order.uncoveredAmount !== null && amount > order.uncoveredAmount + 0.005 ? `El monto pasa del saldo por cobrar (${money(order.uncoveredAmount)}).`
     : null;
   const canSend = !busy && !amountProblem && (!voucher || (method !== null && photo !== null));
-
-  async function pickPhoto(file: File | undefined) {
-    if (!file) return;
-    setError(null);
-    try {
-      const [small, meta] = await Promise.all([compressPhoto(file), readPhotoMeta(file, withLocation)]);
-      const compressed = rememberPhotoMeta(small, meta);
-      if (preview) URL.revokeObjectURL(preview);
-      setPhoto(compressed);
-      setPreview(URL.createObjectURL(compressed));
-    } catch (problem) {
-      setError((problem as Error).message);
-    }
-  }
 
   async function submit() {
     if (!canSend) return;
@@ -157,25 +141,7 @@ export default function CollectSheet({ order, kind, onClose, onSubmit, onDone, p
         )}
 
         {voucher && (
-          <>
-            <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-[#6B7280]">Foto del voucher</p>
-            <label className="mb-4 flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-[#156588] bg-[#F3F4F6] px-4 py-3 text-sm font-semibold text-[#156588]">
-              <Camera className="h-4 w-4" />
-              {photo ? "Cambiar foto" : "Tomar foto del voucher"}
-              <input
-                type="file"
-                accept="image/*"
-                capture="environment"
-                className="hidden"
-                data-testid="voucher-photo"
-                onChange={(event) => void pickPhoto(event.target.files?.[0])}
-              />
-            </label>
-            {preview && (
-              // eslint-disable-next-line @next/next/no-img-element -- vista previa local (blob:)
-              <img src={preview} alt="Foto del voucher" className="mb-4 max-h-48 w-full rounded-lg object-contain bg-[#F3F4F6]" />
-            )}
-          </>
+          <PhotoPicker photo={photo} onChange={setPhoto} title="Foto del voucher" kind="pago" orderId={order.orderId} testId="voucher-photo" disabled={busy} withLocation={withLocation} />
         )}
 
         {error && (

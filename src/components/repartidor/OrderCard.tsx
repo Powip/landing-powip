@@ -1,5 +1,6 @@
 import { ChevronRight, CloudOff, MapPin, MessageCircle, Phone } from "lucide-react";
 import { failureReasonLabel, mapsSearchHref, money, PAYMENT_CHIP, whatsappHref } from "./format";
+import type { ReactNode } from "react";
 import type { RepartidorOrder } from "./types";
 
 interface OrderCardProps {
@@ -9,11 +10,13 @@ interface OrderCardProps {
   onOpen?: () => void;
   /** Entrega validada: el link pide revisión de la tienda (solo empresas con la función activa). */
   reviewMode?: boolean;
+  /** Entrega cuya foto todavía no llegó a la tienda. */
+  photoSlot?: ReactNode;
 }
 
 // Tarjeta del pedido. En la lista lleva «Ver detalle»; las acciones (No pude entregar, y luego confirmar con código)
 // viven en el detalle.
-export default function OrderCard({ order, showCollectAmount, onOpen, reviewMode = false }: OrderCardProps) {
+export default function OrderCard({ order, showCollectAmount, onOpen, reviewMode = false, photoSlot = null }: OrderCardProps) {
   const chip = PAYMENT_CHIP[order.paymentType];
   const delivered = order.status === "DELIVERED";
   const failed = order.status === "FAILED";
@@ -28,7 +31,7 @@ export default function OrderCard({ order, showCollectAmount, onOpen, reviewMode
   return (
     <article
       data-testid="rep-order"
-      className={`rounded-xl border border-gray-200 bg-white p-4 shadow-sm ${delivered ? "opacity-60" : ""}`}
+      className={`rounded-xl border border-gray-200 bg-white p-4 shadow-sm ${delivered && !photoSlot ? "opacity-60" : ""}`}
     >
       <div className="mb-3 flex items-start justify-between gap-3">
         <div className="min-w-0">
@@ -153,6 +156,8 @@ export default function OrderCard({ order, showCollectAmount, onOpen, reviewMode
           )}
         </div>
       )}
+
+      {photoSlot}
 
       {onOpen && !delivered && (
         <button

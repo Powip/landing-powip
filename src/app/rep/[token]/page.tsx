@@ -7,13 +7,15 @@ import CloseDaySheet from "@/components/repartidor/CloseDaySheet";
 import CodeSheet from "@/components/repartidor/CodeSheet";
 import ReleasedSheet from "@/components/repartidor/ReleasedSheet";
 import CollectSheet from "@/components/repartidor/CollectSheet";
+import DeliveredPhoto, { photoMissing } from "@/components/repartidor/DeliveredPhoto";
 import DepositSheet, { DepositSummaryCard } from "@/components/repartidor/DepositSheet";
 import FailedSheet from "@/components/repartidor/FailedSheet";
 import OrderCard from "@/components/repartidor/OrderCard";
 import OrderDetail from "@/components/repartidor/OrderDetail";
 import { expiryLabel, money, timeLabel, todayLabel, UNAVAILABLE_REASON } from "@/components/repartidor/format";
+import { PhotoFailureContext } from "@/components/repartidor/PhotoPicker";
 import type { RepartidorCashDeposit, RepartidorClosing, RepartidorPayTo } from "@/components/repartidor/types";
-import { NOT_FOUND, useRepPortal } from "@/components/repartidor/useRepPortal";
+import { NOT_FOUND, type RepPortalState, useRepPortal } from "@/components/repartidor/useRepPortal";
 
 function Unavailable({ message }: { message: string }) {
   return (
@@ -92,6 +94,14 @@ export default function RepartidorPage() {
   const params = useParams();
   const token = typeof params.token === "string" ? params.token : "";
   const portal = useRepPortal(token, process.env.NEXT_PUBLIC_API_VENTAS);
+  return (
+    <PhotoFailureContext.Provider value={portal.reportPhotoFailure}>
+      <Portal portal={portal} />
+    </PhotoFailureContext.Provider>
+  );
+}
+
+function Portal({ portal }: { portal: RepPortalState }) {
   const { data, loading, error } = portal;
   const [openId, setOpenId] = useState<string | null>(null);
   const [failingId, setFailingId] = useState<string | null>(null);
@@ -142,6 +152,11 @@ export default function RepartidorPage() {
     return (
       <>
         <Completed closing={data.closing} businessName={data.businessName} depositSlot={depositCard(data.status !== "CANCELLED")} />
+        {portal.photosPending > 0 && (
+          <p role="status" className="fixed inset-x-0 top-0 bg-amber-100 px-4 py-3 text-center text-xs font-semibold text-amber-900">
+            {portal.photosPending === 1 ? "Falta subir 1 foto." : `Faltan subir ${portal.photosPending} fotos.`} No cierres esta página.
+          </p>
+        )}
         {notice && (
           <p role="status" className="fixed inset-x-0 bottom-0 bg-[#C0DDDE] px-4 py-3 text-center text-xs font-semibold text-[#027778]">
             {notice}
@@ -153,6 +168,14 @@ export default function RepartidorPage() {
   }
   if (!data.active) return <Unavailable message={data.status === "ACTIVE" ? NOT_FOUND : UNAVAILABLE_REASON[data.status]} />;
 
+  const missingPhotos = data.orders.filter(photoMissing);
+  const closeBlock = portal.offline
+    ? "Necesitas señal para cerrar el día."
+    : portal.pending > 0
+      ? "Espera a que se envíen tus acciones guardadas."
+      : missingPhotos.length > 0
+        ? `Falta subir la foto de ${missingPhotos.map((order) => order.orderNumber).join(", ")}.`
+        : null;
   const total = data.orders.length;
   const delivered = data.orders.filter((order) => order.status === "DELIVERED").length;
   const failed = data.orders.filter((order) => order.status === "FAILED").length;
@@ -226,7 +249,7 @@ export default function RepartidorPage() {
       order={codingOrder}
       withLocation={reviewMode}
       onClose={() => setCodingId(null)}
-      onSubmit={(codigo, photo) => portal.validateCode(codingOrder, codigo, photo)}
+      onSubmit={(codigo, proof) => portal.validateCode(codingOrder, codigo, proof)}
       onDelivered={() => showConfirmed(codingOrder)}
     />
   );
@@ -237,7 +260,7 @@ export default function RepartidorPage() {
       withLocation={reviewMode}
       onClose={() => setReleasingId(null)}
       noCodeRequired={!requireCode}
-      onSubmit={(photo) => (requireCode ? portal.deliverReleased(releasingOrder, photo) : portal.deliverNoCode(releasingOrder, photo))}
+      onSubmit={(proof) => (requireCode ? portal.deliverReleased(releasingOrder, proof) : portal.deliverNoCode(releasingOrder, proof))}
       onDelivered={() => {
         setReleasingId(null);
         showConfirmed(releasingOrder);
@@ -378,6 +401,16 @@ export default function RepartidorPage() {
                 order={order}
                 showCollectAmount={data.config.showCollectAmount}
                 reviewMode={reviewMode}
+                photoSlot={
+                  photoMissing(order) ? (
+                    <DeliveredPhoto
+                      order={order}
+                      withLocation={reviewMode}
+                      onRetry={portal.retryPhotos}
+                      onAdd={(photo) => portal.addPhoto(order, photo)}
+                    />
+                  ) : null
+                }
                 onOpen={() => {
                   setNotice(null);
                   setOpenId(order.orderId);
@@ -398,17 +431,13 @@ export default function RepartidorPage() {
                 setNotice(null);
                 setClosingDay(true);
               }}
-              disabled={portal.offline || portal.pending > 0}
+              disabled={closeBlock !== null}
               className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#1F2937] px-4 py-4 text-sm font-bold text-white disabled:opacity-40"
             >
               <Flag className="h-4 w-4" />
               Finalizar ruta y cerrar el día
             </button>
-            {(portal.offline || portal.pending > 0) && (
-              <p className="mt-2 text-center text-xs text-[#6B7280]">
-                {portal.offline ? "Necesitas señal para cerrar el día." : "Espera a que se envíen tus acciones guardadas."}
-              </p>
-            )}
+            {closeBlock && <p className="mt-2 text-center text-xs text-[#6B7280]">{closeBlock}</p>}
           </div>
         )}
       </div>

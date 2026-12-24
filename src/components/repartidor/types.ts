@@ -52,6 +52,12 @@ export interface RepartidorOrder {
   reviewStatus?: RepartidorReviewStatus | null;
   /** Motivo de la tienda al marcarla no conforme. */
   reviewReason?: string | null;
+  /** Foto de la entrega según la tienda. PENDING: todavía no llegó · NONE: el repartidor dijo por qué no pudo tomarla. */
+  photo?: { state: "OK" | "PENDING" | "NONE"; reason: string | null } | null;
+  /** Solo en el celular: la foto está guardada y subiendo. */
+  photoWaiting?: boolean;
+  /** Solo en el celular: el servidor no aceptó la foto; hay que tomar otra. */
+  photoError?: string;
 }
 
 /** Medios de pago del negocio (Cotizaciones › Medios de pago y ficha de la empresa). Nunca se inventan. */
