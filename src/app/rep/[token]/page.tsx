@@ -43,16 +43,28 @@ const CLOSED_TEXT: Record<RepartidorClosing["closedBy"], string> = {
 };
 
 // Parte 5: pantalla final del link cerrado (mockup: «🏁 ¡Ruta completada!»). Solo cifras, sin datos de clientes.
+/** Cómo quedó el efectivo con el día cerrado. Si falta depositar, lo dice la tarjeta del comprobante. */
+function renditionText(summary: RepartidorCashDeposit | null): string | null {
+  if (!summary || summary.missing > 0.005) return null;
+  if (summary.cashExpected <= 0.005) return "No tienes efectivo por rendir. Tu día está cerrado.";
+  return summary.approved + 0.005 >= summary.cashExpected
+    ? `Depositaste ${money(summary.deposited)}. Finanzas ya lo validó.`
+    : `Depositaste ${money(summary.deposited)}. Finanzas lo está validando.`;
+}
+
 function Completed({
   closing,
   businessName,
   depositSlot = null,
+  cashDeposit = null,
 }: {
   closing: RepartidorClosing;
   businessName: string | null;
   /** Entrega validada: efectivo que aún falta rendir con comprobante, aunque el link ya esté cerrado o vencido. */
   depositSlot?: ReactNode;
+  cashDeposit?: RepartidorCashDeposit | null;
 }) {
+  const rendition = renditionText(cashDeposit);
   const rows: Array<[string, string]> = [
     ["No entregados", String(closing.failed)],
     ["Volvieron a la tienda", String(closing.pending)],
@@ -76,6 +88,7 @@ function Completed({
             </div>
           ))}
         </div>
+        {rendition && <p data-testid="rep-rendition" className="mx-auto mb-5 max-w-[280px] text-sm font-semibold text-white">{rendition}</p>}
         {depositSlot && <div className="mb-5 text-left">{depositSlot}</div>}
         <p className="mx-auto mb-5 max-w-[280px] text-xs leading-relaxed text-white/50">{CLOSED_TEXT[closing.closedBy]}</p>
         <p className="text-xs font-semibold text-white/50">{businessName ? `${businessName} · Powip` : "Powip"}</p>
@@ -151,7 +164,8 @@ function Portal({ portal }: { portal: RepPortalState }) {
   if (!data.active && data.closing) {
     return (
       <>
-        <Completed closing={data.closing} businessName={data.businessName} depositSlot={depositCard(data.status !== "CANCELLED")} />
+        <Completed closing={data.closing} businessName={data.businessName} depositSlot={depositCard(data.status !== "CANCELLED")}
+          cashDeposit={data.status === "CANCELLED" ? null : cashDeposit} />
         {portal.photosPending > 0 && (
           <p role="status" className="fixed inset-x-0 top-0 bg-amber-100 px-4 py-3 text-center text-xs font-semibold text-amber-900">
             {portal.photosPending === 1 ? "Falta subir 1 foto." : `Faltan subir ${portal.photosPending} fotos.`} No cierres esta página.
@@ -339,6 +353,13 @@ function Portal({ portal }: { portal: RepPortalState }) {
           onRequestRelease={async () => {
             const result = await portal.requestRelease(openOrder);
             if (result.ok) setNotice(`Avisamos a la tienda. Cuando libere ${openOrder.orderNumber}, podrás entregarlo sin código.`);
+            return toOutcome(result);
+          }}
+          onRequestShort={async () => {
+            const result = await portal.requestShort(openOrder);
+            if (result.ok && result.data.state === "REQUESTED") {
+              setNotice(`Avisamos a la tienda. Cuando autorice ${openOrder.orderNumber}, podrás entregarlo.`);
+            }
             return toOutcome(result);
           }}
           onDeliverReleased={() => setReleasingId(openOrder.orderId)}

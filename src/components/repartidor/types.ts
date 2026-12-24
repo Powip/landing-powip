@@ -44,6 +44,12 @@ export interface RepartidorOrder {
   uncoveredAmount: number | null;
   /** Cobros que el repartidor registró desde el link y su validación en Finanzas. */
   driverPayments: RepartidorDriverPayment[];
+  /** Distrito de la entrega (opcional: un ms-ventas anterior no lo manda). */
+  district?: string | null;
+  /** Segundo contacto: otra persona que puede recibir el pedido. */
+  alsoReceives?: { name: string; dniMasked: string | null; phone: string | null } | null;
+  /** Cobró menos que el saldo: pidió autorización o la tienda ya la dio por lo que falta. */
+  shortCollection?: "REQUESTED" | "APPROVED" | null;
   /** Entrega validada (opcionales: un ms-ventas anterior no los manda). Referencia de la dirección, aparte. */
   reference?: string | null;
   /** Lo que el repartidor ya declaró (voucher o efectivo) y la tienda aún no valida; null si oculta montos. */

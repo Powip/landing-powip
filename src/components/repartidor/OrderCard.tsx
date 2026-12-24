@@ -80,10 +80,30 @@ export default function OrderCard({ order, showCollectAmount, onOpen, reviewMode
         )}
         <dt className="font-medium text-[#6B7280]">Dirección</dt>
         <dd className="font-semibold text-[#1F2937]">{order.address}</dd>
+        {order.district && (
+          <>
+            <dt className="font-medium text-[#6B7280]">Distrito</dt>
+            <dd className="font-semibold text-[#1F2937]">{order.district}</dd>
+          </>
+        )}
         {order.reference && (
           <>
             <dt className="font-medium text-[#6B7280]">Referencia</dt>
             <dd className="font-semibold text-[#1F2937]">{order.reference}</dd>
+          </>
+        )}
+        {order.alsoReceives && (
+          <>
+            <dt className="font-medium text-[#6B7280]">También recibe</dt>
+            <dd data-testid="rep-also-receives" className="font-semibold text-[#1F2937]">
+              {order.alsoReceives.name}
+              {order.alsoReceives.dniMasked ? `, DNI ${order.alsoReceives.dniMasked}` : ""}
+              {order.alsoReceives.phone && (
+                <a href={`tel:${order.alsoReceives.phone.replace(/[^\d+]/g, "")}`} className="block text-[#4C2FB5]">
+                  {order.alsoReceives.phone}
+                </a>
+              )}
+            </dd>
           </>
         )}
         {order.note && (
