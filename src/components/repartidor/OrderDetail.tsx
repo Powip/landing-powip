@@ -23,6 +23,8 @@ interface OrderDetailProps {
   onEnterCode: () => void;
   /** El cliente no tiene su código: pedir a la tienda que libere la entrega. */
   onRequestRelease: () => Promise<Outcome>;
+  /** Cobró menos que el saldo: pedir a la tienda que autorice la entrega. */
+  onRequestShort?: () => Promise<Outcome>;
   /** La tienda ya liberó: abre la hoja de foto para entregar sin código. */
   onDeliverReleased: () => void;
   /** false = la tienda no pide el código del cliente (ajuste por empresa). Por defecto se pide, como siempre. */
@@ -85,13 +87,14 @@ export default function OrderDetail({
   onFailed,
   onEnterCode,
   onRequestRelease,
+  onRequestShort,
   onDeliverReleased,
   requireCode = true,
   onDeliverNoCode = () => undefined,
   reviewMode = false,
   payTo = null,
 }: OrderDetailProps) {
-  const [busy, setBusy] = useState<"release" | "deliver" | null>(null);
+  const [busy, setBusy] = useState<"release" | "short" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const closed = order.status === "DELIVERED" || order.cancelled;
   const { state, releaseStatus, attemptsLeft } = order.code;
@@ -105,11 +108,17 @@ export default function OrderDetail({
         ? "Entregada sin código: la tienda no lo pide."
         : "Confirmada con el código del cliente.";
   // Parte 4: con saldo sin cubrir el servidor no acepta el código; primero se registra el cobro.
-  const mustCollect = !order.cancelled && order.needsCollection;
+  // Si la tienda autorizó entregar con lo cobrado, ya no frena.
+  const shortApproved = order.shortCollection === "APPROVED";
+  const mustCollect = !order.cancelled && order.needsCollection && !shortApproved;
   const payments = order.driverPayments ?? [];
+  // El servidor solo acepta el pedido de autorización con un cobro ya registrado (no uno guardado sin señal).
+  const partial = !closed && mustCollect && payments.some((payment) => payment.status === "PENDING");
+  const missingText = order.uncoveredAmount !== null ? `Falta ${money(order.uncoveredAmount)}.` : "Falta cobrar una parte.";
+  const blockedText = partial ? "Cobra lo que falta o espera la autorización de la tienda." : "Primero registra el cobro.";
   const rejectedPayment = payments.some((payment) => payment.status === "REJECTED");
 
-  const run = async (kind: "release" | "deliver", action: () => Promise<Outcome>) => {
+  const run = async (kind: "release" | "short", action: () => Promise<Outcome>) => {
     setBusy(kind);
     setError(null);
     const result = await action();
@@ -177,6 +186,31 @@ export default function OrderDetail({
             </section>
           )}
 
+          {partial && order.shortCollection === "REQUESTED" && (
+            <Box tone="warn" icon={<Clock className="h-4 w-4" />} title="Esperando la autorización de la tienda">
+              {missingText} Cuando la tienda autorice, podrás confirmar la entrega.
+            </Box>
+          )}
+          {partial && order.shortCollection !== "REQUESTED" && onRequestShort && (
+            <div data-testid="rep-short" className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-amber-900">
+              <p className="text-sm font-semibold">{missingText} La tienda debe autorizar la entrega.</p>
+              <button
+                type="button"
+                onClick={() => void run("short", onRequestShort)}
+                disabled={busy !== null || order.pendingSync}
+                className="mt-2 flex w-full items-center justify-center gap-2 rounded-lg border border-[#4C2FB5] bg-white px-4 py-3 text-sm font-semibold text-[#4C2FB5] disabled:opacity-40"
+              >
+                {busy === "short" && <Loader2 className="h-4 w-4 animate-spin" />}
+                Pedir autorización
+              </button>
+            </div>
+          )}
+          {!closed && order.needsCollection && shortApproved && (
+            <Box tone="ok" icon={<ShieldCheck className="h-4 w-4" />} title="La tienda autorizó la entrega">
+              {missingText} Puedes entregar con lo que ya cobraste.
+            </Box>
+          )}
+
           {payments.length > 0 && (
             <ul data-testid="rep-payments" className="flex flex-wrap gap-2">
               {payments.map((payment, index) => {
@@ -222,7 +256,7 @@ export default function OrderDetail({
                 <CheckCircle2 className="h-4 w-4" />
                 Confirmar entrega
               </button>
-              {mustCollect && <p className="text-center text-xs text-[#6B7280]">Primero registra el cobro.</p>}
+              {mustCollect && <p className="text-center text-xs text-[#6B7280]">{blockedText}</p>}
             </>
           )}
 
@@ -254,7 +288,7 @@ export default function OrderDetail({
                 <KeyRound className="h-4 w-4" />
                 Confirmar entrega
               </button>
-              {mustCollect && <p className="text-center text-xs text-[#6B7280]">Primero registra el cobro.</p>}
+              {mustCollect && <p className="text-center text-xs text-[#6B7280]">{blockedText}</p>}
               {attemptsLeft < MAX_ATTEMPTS && (
                 <p className="text-center text-xs font-semibold text-amber-800">
                   {attemptsLeft === 1 ? "Te queda 1 intento." : `Te quedan ${attemptsLeft} intentos.`}

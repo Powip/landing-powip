@@ -23,6 +23,8 @@ export interface CloseDaySummary {
   /** Efectivo cobrado según lo registrado; null si la tienda oculta los montos. */
   cashExpected: number | null;
   vouchersPending: number;
+  /** Yape, Plin o transferencia: fue directo a la tienda, no se rinde. null si la tienda oculta los montos. */
+  direct: number | null;
 }
 
 /** Mismas cuentas que el servidor: efectivo por validar o validado (no el rechazado). */
@@ -30,6 +32,7 @@ export function closeDaySummary(link: Pick<RepartidorLink, "orders">): CloseDayS
   const payments = link.orders.flatMap((order) => order.driverPayments);
   const cash = payments.filter((payment) => payment.kind === "CASH" && payment.status !== "REJECTED");
   const hidden = cash.some((payment) => payment.amount === null);
+  const vouchers = payments.filter((payment) => payment.kind === "VOUCHER" && payment.status !== "REJECTED");
   return {
     delivered: link.orders.filter((order) => order.status === "DELIVERED").length,
     failed: link.orders.filter((order) => order.status === "FAILED").length,
@@ -37,6 +40,9 @@ export function closeDaySummary(link: Pick<RepartidorLink, "orders">): CloseDayS
     hasCash: cash.length > 0,
     cashExpected: hidden ? null : Math.round(cash.reduce((total, payment) => total + (payment.amount ?? 0), 0) * 100) / 100,
     vouchersPending: payments.filter((payment) => payment.kind === "VOUCHER" && payment.status === "PENDING").length,
+    direct: vouchers.some((payment) => payment.amount === null)
+      ? null
+      : Math.round(vouchers.reduce((total, payment) => total + (payment.amount ?? 0), 0) * 100) / 100,
   };
 }
 
@@ -117,6 +123,15 @@ export default function CloseDaySheet({ link, onClose, onSubmit, onDeposit }: Cl
           {summary.vouchersPending > 0 && <Row label="Vouchers por validar" value={String(summary.vouchersPending)} />}
           {summary.hasCash && summary.cashExpected !== null && <Row label="Efectivo cobrado" value={money(summary.cashExpected)} strong />}
         </div>
+
+        {deposit && (deposit.cashExpected > 0 || (summary.direct ?? 0) > 0) && (
+          <p data-testid="close-rendition" className="mb-4 text-sm font-semibold text-[#1F2937]">
+            {(summary.direct ?? 0) > 0
+              ? `Cobraste ${money(deposit.cashExpected + (summary.direct ?? 0))}. ${money(summary.direct ?? 0)} fue por Yape/Plin directo a la tienda. `
+              : `Cobraste ${money(deposit.cashExpected)}. `}
+            {deposit.cashExpected > 0 ? `Rindes ${money(deposit.cashExpected)}.` : "No tienes efectivo por rendir."}
+          </p>
+        )}
 
         {byDeposit && deposit && (
           <div data-testid="close-deposit" className={`mb-4 rounded-lg px-3 py-3 text-sm ${missingDeposit > 0.005 ? "bg-red-50 text-red-700" : "bg-[#C0DDDE] text-[#027778]"}`}>

@@ -83,6 +83,8 @@ export interface RepPortalState {
   validateCode: (order: OrderRef, codigo: string, proof: DeliveryProof) => Promise<CodeResult<RepartidorDelivered>>;
   /** Pide a la tienda que libere la entrega (el cliente no tiene su código). */
   requestRelease: (order: OrderRef) => Promise<CodeResult<{ orderId: string; releaseStatus: "REQUESTED" }>>;
+  /** Cobró menos que el saldo: pide a la tienda que autorice la entrega. */
+  requestShort: (order: OrderRef) => Promise<CodeResult<{ orderId: string; state: "REQUESTED" | "APPROVED"; missing: number }>>;
   /** Marca entregado un pedido que la tienda liberó. */
   deliverReleased: (order: OrderRef, proof: DeliveryProof) => Promise<CodeResult<RepartidorDelivered>>;
   /** La tienda no pide el código: entrega con foto (el cobro sigue siendo obligatorio; el servidor lo valida). */
@@ -509,6 +511,10 @@ export function useRepPortal(token: string, apiBase: string | undefined): RepPor
     (order) => codeAction("release-request", order, null),
     [codeAction],
   );
+  const requestShort = useCallback<RepPortalState["requestShort"]>(
+    (order) => codeAction("short-request", order, null),
+    [codeAction],
+  );
   const deliverReleased = useCallback<RepPortalState["deliverReleased"]>(
     (order, proof) => deliveryAction("deliver-released", order, {}, proof),
     [deliveryAction],
@@ -605,6 +611,7 @@ export function useRepPortal(token: string, apiBase: string | undefined): RepPor
     collect,
     validateCode,
     requestRelease,
+    requestShort,
     deliverReleased,
     deliverNoCode,
     closeDay,

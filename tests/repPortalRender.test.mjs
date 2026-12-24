@@ -599,7 +599,7 @@ test("parte 5: resumen del cierre con las mismas cuentas que el servidor", () =>
       order({ orderId: "o-3", status: "ASSIGNED" }),
     ],
   });
-  assert.deepEqual({ ...closeDaySheet.closeDaySummary(data) }, { delivered: 1, failed: 1, pending: 1, hasCash: true, cashExpected: 90.3, vouchersPending: 1 });
+  assert.deepEqual({ ...closeDaySheet.closeDaySummary(data) }, { delivered: 1, failed: 1, pending: 1, hasCash: true, cashExpected: 90.3, vouchersPending: 1, direct: 20 });
   const hidden = closeDaySheet.closeDaySummary(link({ orders: [order({ status: "DELIVERED", driverPayments: [cashPaid(null)] })] }));
   assert.equal(hidden.hasCash, true);
   assert.equal(hidden.cashExpected, null);
@@ -817,4 +817,63 @@ test("fallas de fotos: esperan sin señal, se mandan una vez y nunca lanzan", as
 test("tamaño de la foto en palabras simples", () => {
   assert.equal(photoPicker.photoSize(3.2 * 1024 * 1024), "3.2 MB");
   assert.equal(photoPicker.photoSize(287 * 1024), "287 KB");
+});
+
+// FEAT-43 T5: cobro menor autorizado, segundo contacto y rendición.
+const shortDetail = (overrides) => renderToStaticMarkup(React.createElement(orderDetail.default, {
+  order: order({ needsCollection: true, uncoveredAmount: 20, driverPayments: [{ kind: "CASH", method: "EFECTIVO", amount: 45, status: "PENDING" }], ...overrides }),
+  showCollectAmount: true, allowVoucher: true, allowCash: true, onCollect: () => {}, onBack: () => {}, onFailed: () => {},
+  onEnterCode: () => {}, onRequestRelease: async () => ({ ok: true }), onRequestShort: async () => ({ ok: true }), onDeliverReleased: () => {},
+}));
+const confirmButton = (html) => /<button[^>]*>(?:(?!<\/button>).)*Confirmar entrega/.exec(html)[0];
+
+test("cobro menor: pide autorización, espera y al autorizar deja confirmar", () => {
+  const ask = shortDetail({});
+  assert.match(ask, /Falta S\/ 20\.00\. La tienda debe autorizar la entrega\./);
+  assert.match(ask, /Pedir autorización/);
+  assert.match(confirmButton(ask), /disabled=""/);
+  const waiting = shortDetail({ shortCollection: "REQUESTED" });
+  assert.match(waiting, /Esperando la autorización de la tienda/);
+  assert.doesNotMatch(waiting, /Pedir autorización/);
+  assert.match(confirmButton(waiting), /disabled=""/);
+  const approved = shortDetail({ shortCollection: "APPROVED" });
+  assert.match(approved, /La tienda autorizó la entrega/);
+  assert.doesNotMatch(approved, /Pedir autorización|data-testid="rep-collect"/);
+  assert.doesNotMatch(confirmButton(approved), /disabled=""/);
+});
+
+test("cobro menor: sin nada cobrado (o solo guardado sin señal) no se ofrece; con montos ocultos no muestra cuánto", () => {
+  assert.doesNotMatch(shortDetail({ driverPayments: [] }), /Pedir autorización/);
+  assert.doesNotMatch(shortDetail({ driverPayments: [{ kind: "CASH", method: "EFECTIVO", amount: 45, status: "QUEUED" }] }), /Pedir autorización/);
+  assert.match(shortDetail({ uncoveredAmount: null }), /Falta cobrar una parte\. La tienda debe autorizar la entrega\./);
+  assert.equal(actions.codeActionUrl("http://api", "T", "short-request", "o-1"), "http://api/rep/T/orders/o-1/short-request");
+});
+
+test("tarjeta: distrito y segundo contacto; un servidor anterior no los manda", () => {
+  const html = render(link({ orders: [order({ district: "Surco", alsoReceives: { name: "Rosa Prueba", dniMasked: "•••••678", phone: "999 000 111" } })] }));
+  assert.match(html, /Distrito<\/dt><dd[^>]*>Surco/);
+  assert.match(html, /También recibe<\/dt><dd[^>]*>Rosa Prueba, DNI •••••678<a href="tel:999000111"/);
+  assert.doesNotMatch(render(link()), /Distrito|También recibe/);
+});
+
+test("cierre: solo se rinde el efectivo; Yape y Plin fueron directo a la tienda", () => {
+  const paid = (kind, amount, status = "PENDING") => ({ kind, method: kind === "CASH" ? "EFECTIVO" : "YAPE", amount, status });
+  const sheet = (driverPayments, cashDeposit) => renderToStaticMarkup(React.createElement(closeDaySheet.default, {
+    link: link({ reviewMode: "DOUBLE_CHECK", cashDeposit, orders: [order({ status: "DELIVERED", driverPayments })] }),
+    onClose: () => {}, onSubmit: async () => ({ ok: true }),
+  }));
+  assert.match(sheet([paid("CASH", 100), paid("VOUCHER", 50), paid("VOUCHER", 30, "REJECTED")], deposit({ cashExpected: 100, missing: 100 })),
+    /Cobraste S\/ 150\.00\. S\/ 50\.00 fue por Yape\/Plin directo a la tienda\. Rindes S\/ 100\.00\./);
+  assert.match(sheet([paid("VOUCHER", 50)], deposit()), /No tienes efectivo por rendir\./);
+  assert.doesNotMatch(sheet([], deposit()), /close-rendition/);
+});
+
+test("día cerrado: dice cómo quedó el efectivo", () => {
+  const closing = { closedBy: "DRIVER", closedAt: "2026-12-24T23:00:00Z", delivered: 1, failed: 0, pending: 0, cashExpected: 100, cashDeclared: 100 };
+  const closed = (cashDeposit, status = "CLOSED") => render(link({ active: false, status, orders: [], closing, reviewMode: "DOUBLE_CHECK", cashDeposit }));
+  assert.match(closed(deposit()), /No tienes efectivo por rendir\. Tu día está cerrado\./);
+  assert.match(closed(deposit({ cashExpected: 100, deposited: 100 })), /Depositaste S\/ 100\.00\. Finanzas lo está validando\./);
+  assert.match(closed(deposit({ cashExpected: 100, deposited: 100, approved: 100 })), /Depositaste S\/ 100\.00\. Finanzas ya lo validó\./);
+  assert.doesNotMatch(closed(deposit({ cashExpected: 100, missing: 100 })), /rep-rendition/);
+  assert.doesNotMatch(closed(deposit(), "CANCELLED"), /rep-rendition/);
 });
