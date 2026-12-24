@@ -7,13 +7,19 @@ import {
   closeDayUrl,
   type CodeAction,
   codeActionUrl,
+  dataUrlToBlob,
   depositUrl,
+  isTemporary,
   NEED_SIGNAL,
+  photoUrl,
   postForm,
   postJson,
   sendAction,
 } from "./actions";
+import type { DeliveryProof } from "./DeliveryPhotoField";
+import { type PhotoFailure, type PhotoKind, queueFailure, sendFailures } from "./photoFailures";
 import { photoMetaFields } from "./photoMeta";
+import { devicePhotoStore, type StoredPhoto } from "./photoStore";
 import {
   applyQueue,
   forgetLink,
@@ -55,6 +61,12 @@ export interface RepPortalState {
   offline: boolean;
   savedAt: string | null;
   pending: number;
+  /** Fotos de entregas que todavía no subieron: mientras haya, no se cierra el día. */
+  photosPending: number;
+  retryPhotos: () => void;
+  /** Otra foto para una entrega ya registrada. */
+  addPhoto: (order: OrderRef, photo: Blob) => Promise<void>;
+  reportPhotoFailure: (failure: PhotoFailure) => void;
   /** Acciones que el servidor rechazó al reintentar (se muestran una vez). */
   rejected: string[];
   dismissRejected: () => void;
@@ -68,13 +80,13 @@ export interface RepPortalState {
     order: OrderRef,
     input: { kind: RepartidorCollectKind; method: RepartidorVoucherMethod | null; amount: number | null; photo: Blob | null },
   ) => Promise<ActionResult>;
-  validateCode: (order: OrderRef, codigo: string, photo: Blob) => Promise<CodeResult<RepartidorDelivered>>;
+  validateCode: (order: OrderRef, codigo: string, proof: DeliveryProof) => Promise<CodeResult<RepartidorDelivered>>;
   /** Pide a la tienda que libere la entrega (el cliente no tiene su código). */
   requestRelease: (order: OrderRef) => Promise<CodeResult<{ orderId: string; releaseStatus: "REQUESTED" }>>;
   /** Marca entregado un pedido que la tienda liberó. */
-  deliverReleased: (order: OrderRef, photo: Blob) => Promise<CodeResult<RepartidorDelivered>>;
+  deliverReleased: (order: OrderRef, proof: DeliveryProof) => Promise<CodeResult<RepartidorDelivered>>;
   /** La tienda no pide el código: entrega con foto (el cobro sigue siendo obligatorio; el servidor lo valida). */
-  deliverNoCode: (order: OrderRef, photo: Blob) => Promise<CodeResult<RepartidorDelivered>>;
+  deliverNoCode: (order: OrderRef, proof: DeliveryProof) => Promise<CodeResult<RepartidorDelivered>>;
   /**
    * Parte 5: cierra el día. Solo con señal. Usa la misma Idempotency-Key hasta que el cierre pasa: un reintento tras
    * un corte recibe la primera respuesta sin cerrar dos veces (el servidor no guarda los rechazos de validación).
@@ -106,6 +118,8 @@ export function newIdempotencyKey(): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
+const ACTION_PHOTO_KIND: Partial<Record<QueuedAction["type"], PhotoKind>> = { FAILED: "no_entregado", VOUCHER: "pago" };
+
 const memoryStore = (): KeyValueStore => {
   const map = new Map<string, string>();
   return {
@@ -114,6 +128,31 @@ const memoryStore = (): KeyValueStore => {
     removeItem: (key) => void map.delete(key),
   };
 };
+
+/** Guarda en IndexedDB la foto de una acción en cola. Si no se puede, la foto sigue en la cola como antes. */
+async function storeActionPhoto(action: QueuedAction, token: string): Promise<QueuedAction> {
+  if (!action.photo) return action;
+  try {
+    await devicePhotoStore.put({
+      key: action.key, token, orderId: action.orderId, orderNumber: action.orderNumber, kind: "action",
+      blob: dataUrlToBlob(action.photo), meta: action.meta ?? {}, confirmed: true, createdAt: action.createdAt,
+    });
+    return { ...action, photoStored: true };
+  } catch {
+    return action;
+  }
+}
+
+/** Después de recargar la página, la foto de la acción vuelve desde IndexedDB. */
+async function withStoredPhoto(action: QueuedAction, token: string): Promise<QueuedAction> {
+  if (action.photo || !action.photoStored) return action;
+  try {
+    const stored = (await devicePhotoStore.list(token)).find((photo) => photo.key === action.key);
+    return stored ? { ...action, photo: await blobToDataUrl(stored.blob) } : action;
+  } catch {
+    return action;
+  }
+}
 
 // Portal del repartidor: consulta GET /rep/:token cada 20 s, guarda la última lista para cuando no hay señal y
 // envía las acciones con cola. Propio del portal para no tocar usePollingResource (lo usa también el rastreo).
@@ -130,6 +169,12 @@ export function useRepPortal(token: string, apiBase: string | undefined): RepPor
   const flushing = useRef(false);
   const requestId = useRef(0);
   const stopped = useRef(false);
+  const [photos, setPhotos] = useState<StoredPhoto[]>([]);
+  const [photoErrors, setPhotoErrors] = useState<Record<string, string>>({});
+  const photosRef = useRef<StoredPhoto[]>([]);
+  const uploading = useRef(false);
+  /** Una falla se avisa una vez por foto y motivo, no en cada reintento. */
+  const reported = useRef(new Set<string>());
   const url = token && apiBase ? `${apiBase}/rep/${encodeURIComponent(token)}` : null;
 
   const setQueueBoth = useCallback(
@@ -141,6 +186,43 @@ export function useRepPortal(token: string, apiBase: string | undefined): RepPor
     [store, token],
   );
 
+  const setPhotosBoth = useCallback((next: StoredPhoto[]) => {
+    photosRef.current = next;
+    setPhotos(next);
+  }, []);
+
+  /** Quita del celular lo guardado: los datos y las fotos de clientes no se quedan cuando el link ya no sirve. */
+  const forgetPhotos = useCallback(
+    async (which: (photo: StoredPhoto) => boolean) => {
+      setPhotosBoth(photosRef.current.filter((photo) => !which(photo)));
+      try {
+        for (const photo of await devicePhotoStore.list(token)) if (which(photo)) await devicePhotoStore.remove(photo.key);
+      } catch {
+        // Sin IndexedDB no hay nada guardado.
+      }
+    },
+    [setPhotosBoth, token],
+  );
+
+  const reportPhotoFailure = useCallback(
+    (failure: PhotoFailure) => {
+      if (!apiBase) return;
+      queueFailure(store, token, failure, newIdempotencyKey());
+      void sendFailures(fetch, apiBase, store, token);
+    },
+    [apiBase, store, token],
+  );
+
+  const reportUpload = useCallback(
+    (key: string, failure: Omit<PhotoFailure, "step">) => {
+      const id = `${key}:${failure.httpStatus}`;
+      if (reported.current.has(id)) return;
+      reported.current.add(id);
+      reportPhotoFailure({ ...failure, step: "subir" });
+    },
+    [reportPhotoFailure],
+  );
+
   const load = useCallback(async () => {
     if (!url) return;
     const id = ++requestId.current;
@@ -149,6 +231,7 @@ export function useRepPortal(token: string, apiBase: string | undefined): RepPor
       if (id !== requestId.current) return;
       if (response.status === 404) {
         forgetLink(store, token);
+        void forgetPhotos(() => true);
         setData(null);
         setError(NOT_FOUND);
         return;
@@ -159,6 +242,8 @@ export function useRepPortal(token: string, apiBase: string | undefined): RepPor
       if (link.active) saveCachedLink(store, token, link);
       else {
         forgetLink(store, token);
+        // Cerrado o vencido, las fotos de lo ya entregado siguen subiendo; anulado, no.
+        void forgetPhotos((photo) => link.status === "CANCELLED" || photo.kind === "action");
         stopped.current = true;
       }
       setData(link);
@@ -176,7 +261,47 @@ export function useRepPortal(token: string, apiBase: string | undefined): RepPor
     } finally {
       if (id === requestId.current) setLoading(false);
     }
-  }, [store, token, url]);
+  }, [forgetPhotos, store, token, url]);
+
+  /** Sube las fotos de entregas ya registradas, de a una. La que falla por señal queda para el próximo intento. */
+  const flushPhotos = useCallback(async () => {
+    if (!apiBase || uploading.current) return;
+    uploading.current = true;
+    let changed = false;
+    try {
+      for (const photo of [...photosRef.current]) {
+        const started = Date.now();
+        const outcome = await postForm(fetch, photoUrl(apiBase, token, photo.orderId), photo.key, photo.meta, photo.blob);
+        if (!outcome.ok) {
+          // Quedó guardada pero la entrega nunca se registró: no es una foto que falló.
+          if (photo.confirmed || isTemporary(outcome.status))
+            reportUpload(photo.key, {
+              kind: "entrega", orderId: photo.orderId, httpStatus: outcome.status, sizeBytes: photo.blob.size,
+              mime: photo.blob.type, elapsedMs: Date.now() - started,
+            });
+          if (isTemporary(outcome.status)) break;
+          if (photo.confirmed) setPhotoErrors((errors) => ({ ...errors, [photo.orderId]: outcome.message }));
+        }
+        changed = true;
+        setPhotosBoth(photosRef.current.filter((item) => item.key !== photo.key));
+        await devicePhotoStore.remove(photo.key).catch(() => undefined);
+      }
+    } finally {
+      uploading.current = false;
+    }
+    if (changed && !stopped.current) await load();
+  }, [apiBase, load, reportUpload, setPhotosBoth, token]);
+
+  const reportAction = useCallback(
+    (action: QueuedAction, httpStatus: number) => {
+      const kind = ACTION_PHOTO_KIND[action.type];
+      // Un rechazo de la acción (pedido reasignado, monto pasado) no es una falla de la foto; 413 y 415 sí.
+      if (!kind || !action.photo || !(isTemporary(httpStatus) || httpStatus === 413 || httpStatus === 415)) return;
+      const blob = dataUrlToBlob(action.photo);
+      reportUpload(action.key, { kind, orderId: action.orderId, httpStatus, sizeBytes: blob.size, mime: blob.type });
+    },
+    [reportUpload],
+  );
 
   /** Reintenta la cola en orden; se detiene en el primer fallo de red. */
   const flush = useCallback(async () => {
@@ -184,10 +309,13 @@ export function useRepPortal(token: string, apiBase: string | undefined): RepPor
     flushing.current = true;
     let sentAny = false;
     try {
-      for (const action of [...queueRef.current]) {
+      for (const queued of [...queueRef.current]) {
+        const action = await withStoredPhoto(queued, token);
         const outcome = await sendAction(fetch, apiBase, token, action);
+        if (outcome.kind !== "sent") reportAction(action, outcome.status);
         if (outcome.kind === "retry") break;
         setQueueBoth(queueRef.current.filter((item) => item.key !== action.key));
+        if (action.photoStored) await devicePhotoStore.remove(action.key).catch(() => undefined);
         if (outcome.kind === "rejected") setRejected((list) => [...list, `${action.orderNumber}: ${outcome.message}`]);
         else sentAny = true;
       }
@@ -195,7 +323,7 @@ export function useRepPortal(token: string, apiBase: string | undefined): RepPor
       flushing.current = false;
     }
     if (sentAny) await load();
-  }, [apiBase, load, setQueueBoth, token]);
+  }, [apiBase, load, reportAction, setQueueBoth, token]);
 
   useEffect(() => {
     if (!url) return;
@@ -203,12 +331,28 @@ export function useRepPortal(token: string, apiBase: string | undefined): RepPor
     queueRef.current = saved;
     setQueue(saved);
     stopped.current = false;
-    void load().then(flush);
+    void devicePhotoStore
+      .list(token)
+      .then((saved) => {
+        const known = new Set(photosRef.current.map((photo) => photo.key));
+        setPhotosBoth([...saved.filter((photo) => photo.kind === "delivery" && !known.has(photo.key)), ...photosRef.current]);
+      })
+      .catch(() => undefined)
+      .then(load)
+      .then(flush)
+      .then(flushPhotos);
+    if (apiBase) void sendFailures(fetch, apiBase, store, token);
+    const sync = async () => {
+      if (!stopped.current) await flush().then(load);
+      if (photosRef.current.length > 0) await flushPhotos();
+      if (apiBase) await sendFailures(fetch, apiBase, store, token);
+    };
     const interval = setInterval(() => {
-      if (stopped.current) return clearInterval(interval);
-      void flush().then(load);
+      // Con el link cerrado solo se sigue si quedan fotos por subir.
+      if (stopped.current && photosRef.current.length === 0) return clearInterval(interval);
+      void sync();
     }, POLL_MS);
-    const onOnline = () => void flush().then(load);
+    const onOnline = () => void sync();
     const onOffline = () => setOffline(true);
     window.addEventListener("online", onOnline);
     window.addEventListener("offline", onOffline);
@@ -217,7 +361,7 @@ export function useRepPortal(token: string, apiBase: string | undefined): RepPor
       window.removeEventListener("online", onOnline);
       window.removeEventListener("offline", onOffline);
     };
-  }, [flush, load, store, token, url]);
+  }, [apiBase, flush, flushPhotos, load, setPhotosBoth, store, token, url]);
 
   /** Envía la acción; sin señal o con el servidor caído la deja en cola con su llave. */
   const submitAction = useCallback(
@@ -225,18 +369,19 @@ export function useRepPortal(token: string, apiBase: string | undefined): RepPor
       if (!apiBase) return { kind: "rejected", message: "Portal sin configurar." };
       const outcome =
         typeof navigator !== "undefined" && navigator.onLine === false
-          ? ({ kind: "retry" } as const)
+          ? ({ kind: "retry", status: 0 } as const)
           : await sendAction(fetch, apiBase, token, action);
+      if (outcome.kind !== "sent") reportAction(action, outcome.status);
       if (outcome.kind === "rejected") return outcome;
       if (outcome.kind === "retry") {
-        setQueueBoth([...queueRef.current, action]);
+        setQueueBoth([...queueRef.current, await storeActionPhoto(action, token)]);
         setOffline(true);
         return { kind: "queued" };
       }
       await load();
       return { kind: "sent" };
     },
-    [apiBase, load, setQueueBoth, token],
+    [apiBase, load, reportAction, setQueueBoth, token],
   );
 
   const markFailed = useCallback<RepPortalState["markFailed"]>(
@@ -288,30 +433,76 @@ export function useRepPortal(token: string, apiBase: string | undefined): RepPor
     [apiBase, load, token],
   );
 
-  // Entregas: llevan la foto obligatoria, así que van en multipart (el servidor la exige antes de contar el código).
+  /**
+   * Entregas: primero se guarda la foto en el celular, después se confirma la entrega (un envío chico, que pasa con mala
+   * señal) y la foto sube aparte. Si el celular no deja guardarla, viaja junto con la entrega.
+   */
   const deliveryAction = useCallback(
-    async (action: "validar" | "deliver-released" | "deliver-no-code", order: OrderRef, fields: Record<string, string>, photo: Blob): Promise<CodeResult<RepartidorDelivered>> => {
+    async (
+      action: "validar" | "deliver-released" | "deliver-no-code",
+      order: OrderRef,
+      fields: Record<string, string>,
+      proof: DeliveryProof,
+    ): Promise<CodeResult<RepartidorDelivered>> => {
       if (!apiBase) return { ok: false, status: 0, message: "Portal sin configurar." };
       if (typeof navigator !== "undefined" && navigator.onLine === false) {
         setOffline(true);
         return { ok: false, status: 0, message: NEED_SIGNAL };
       }
+      const photo = "photo" in proof ? proof.photo : null;
+      let stored: StoredPhoto | null = null;
+      if (photo) {
+        const record: StoredPhoto = {
+          key: newIdempotencyKey(), token, orderId: order.orderId, orderNumber: order.orderNumber, kind: "delivery",
+          blob: photo, meta: photoMetaFields(photo), confirmed: false, createdAt: new Date().toISOString(),
+        };
+        stored = await devicePhotoStore.put(record).then(
+          () => record,
+          () => null,
+        );
+      }
+      const extra: Record<string, string> =
+        "noPhotoReason" in proof ? { noPhotoReason: proof.noPhotoReason } : stored ? { photoPending: "true" } : photoMetaFields(photo);
       const outcome = await postForm<RepartidorDelivered>(
         fetch,
         codeActionUrl(apiBase, token, action, order.orderId),
         newIdempotencyKey(),
-        { ...fields, ...photoMetaFields(photo) },
-        photo,
+        { ...fields, ...extra },
+        stored ? null : photo,
       );
+      if (stored && outcome.ok) {
+        const confirmed = { ...stored, confirmed: true };
+        setPhotosBoth([...photosRef.current, confirmed]);
+        await devicePhotoStore.put(confirmed).catch(() => undefined);
+      } else if (stored && !outcome.ok) {
+        // Se cortó la señal: la entrega pudo quedar registrada igual. Se intenta subir; si no quedó, se descarta.
+        if (isTemporary(outcome.status)) setPhotosBoth([...photosRef.current, stored]);
+        else await devicePhotoStore.remove(stored.key).catch(() => undefined);
+      }
       if (!outcome.ok && outcome.status === 0) setOffline(true);
       if (outcome.ok || outcome.status !== 0) await load();
+      if (stored && outcome.ok) void flushPhotos();
       return outcome;
     },
-    [apiBase, load, token],
+    [apiBase, flushPhotos, load, setPhotosBoth, token],
+  );
+
+  const addPhoto = useCallback<RepPortalState["addPhoto"]>(
+    async (order, photo) => {
+      const record: StoredPhoto = {
+        key: newIdempotencyKey(), token, orderId: order.orderId, orderNumber: order.orderNumber, kind: "delivery",
+        blob: photo, meta: photoMetaFields(photo), confirmed: true, createdAt: new Date().toISOString(),
+      };
+      await devicePhotoStore.put(record).catch(() => undefined);
+      setPhotoErrors((errors) => Object.fromEntries(Object.entries(errors).filter(([orderId]) => orderId !== order.orderId)));
+      setPhotosBoth([...photosRef.current, record]);
+      await flushPhotos();
+    },
+    [flushPhotos, setPhotosBoth, token],
   );
 
   const validateCode = useCallback<RepPortalState["validateCode"]>(
-    (order, codigo, photo) => deliveryAction("validar", order, { orderId: order.orderId, codigo }, photo),
+    (order, codigo, proof) => deliveryAction("validar", order, { orderId: order.orderId, codigo }, proof),
     [deliveryAction],
   );
   const requestRelease = useCallback<RepPortalState["requestRelease"]>(
@@ -319,12 +510,12 @@ export function useRepPortal(token: string, apiBase: string | undefined): RepPor
     [codeAction],
   );
   const deliverReleased = useCallback<RepPortalState["deliverReleased"]>(
-    (order, photo) => deliveryAction("deliver-released", order, {}, photo),
+    (order, proof) => deliveryAction("deliver-released", order, {}, proof),
     [deliveryAction],
   );
 
   const deliverNoCode = useCallback<RepPortalState["deliverNoCode"]>(
-    (order, photo) => deliveryAction("deliver-no-code", order, {}, photo),
+    (order, proof) => deliveryAction("deliver-no-code", order, {}, proof),
     [deliveryAction],
   );
 
@@ -373,6 +564,8 @@ export function useRepPortal(token: string, apiBase: string | undefined): RepPor
         input.photo,
         "file",
       );
+      if (!outcome.ok && (isTemporary(outcome.status) || outcome.status === 413))
+        reportUpload(depositKey.current, { kind: "deposito", httpStatus: outcome.status, sizeBytes: input.photo.size, mime: input.photo.type });
       if (!outcome.ok && outcome.status === 0) {
         setOffline(true);
         return { ...outcome, message: DEPOSIT_NEEDS_SIGNAL };
@@ -381,10 +574,19 @@ export function useRepPortal(token: string, apiBase: string | undefined): RepPor
       await load();
       return outcome;
     },
-    [apiBase, load, token],
+    [apiBase, load, reportUpload, token],
   );
 
-  const shown = useMemo(() => (data ? { ...data, orders: applyQueue(data.orders, queue) } : null), [data, queue]);
+  const shown = useMemo(() => {
+    if (!data) return null;
+    const waiting = new Set(photos.map((photo) => photo.orderId));
+    const orders = applyQueue(data.orders, queue).map((order) =>
+      waiting.has(order.orderId) || photoErrors[order.orderId]
+        ? { ...order, photoWaiting: waiting.has(order.orderId), photoError: photoErrors[order.orderId] }
+        : order,
+    );
+    return { ...data, orders };
+  }, [data, photoErrors, photos, queue]);
 
   return {
     data: shown,
@@ -393,6 +595,10 @@ export function useRepPortal(token: string, apiBase: string | undefined): RepPor
     offline,
     savedAt,
     pending: queue.length,
+    photosPending: photos.filter((photo) => photo.confirmed).length,
+    retryPhotos: () => void flushPhotos(),
+    addPhoto,
+    reportPhotoFailure,
     rejected,
     dismissRejected: () => setRejected([]),
     markFailed,

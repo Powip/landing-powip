@@ -1,9 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { Camera, X } from "lucide-react";
-import { compressPhoto } from "./actions";
+import { X } from "lucide-react";
 import { FAILURE_REASONS } from "./format";
+import PhotoPicker from "./PhotoPicker";
 import type { RepartidorFailureReason, RepartidorOrder } from "./types";
 import type { ActionResult } from "./useRepPortal";
 
@@ -20,25 +20,11 @@ export default function FailedSheet({ order, onClose, onSubmit, onDone }: Failed
   const [reason, setReason] = useState<RepartidorFailureReason | null>(order.failureReason === "STORE_REJECTED" ? null : order.failureReason);
   const [note, setNote] = useState(order.failureNote ?? "");
   const [photo, setPhoto] = useState<Blob | null>(null);
-  const [preview, setPreview] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const noteRequired = reason === "OTRO";
   const canSend = reason !== null && (!noteRequired || note.trim().length >= 3) && !busy;
-
-  async function pickPhoto(file: File | undefined) {
-    if (!file) return;
-    setError(null);
-    try {
-      const compressed = await compressPhoto(file);
-      if (preview) URL.revokeObjectURL(preview);
-      setPhoto(compressed);
-      setPreview(URL.createObjectURL(compressed));
-    } catch (problem) {
-      setError((problem as Error).message);
-    }
-  }
 
   async function submit() {
     if (!reason || !canSend) return;
@@ -96,23 +82,7 @@ export default function FailedSheet({ order, onClose, onSubmit, onDone }: Failed
           className="mb-4 w-full rounded-lg border border-gray-200 px-3 py-2 text-sm text-[#1F2937] focus:border-[#4C2FB5] focus:outline-none"
         />
 
-        <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-[#6B7280]">Foto (opcional)</p>
-        <label className="mb-4 flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-[#156588] bg-[#F3F4F6] px-4 py-3 text-sm font-semibold text-[#156588]">
-          <Camera className="h-4 w-4" />
-          {photo ? "Cambiar foto" : "Tomar o elegir foto"}
-          <input
-            type="file"
-            accept="image/*"
-            capture="environment"
-            className="hidden"
-            data-testid="failed-photo"
-            onChange={(event) => void pickPhoto(event.target.files?.[0])}
-          />
-        </label>
-        {preview && (
-          // eslint-disable-next-line @next/next/no-img-element -- vista previa local (blob:)
-          <img src={preview} alt="Foto adjunta" className="mb-4 max-h-40 w-full rounded-lg object-cover" />
-        )}
+        <PhotoPicker photo={photo} onChange={setPhoto} title="Foto (opcional)" kind="no_entregado" orderId={order.orderId} testId="failed-photo" disabled={busy} />
 
         {error && <p className="mb-3 rounded-lg bg-red-50 px-3 py-2 text-sm font-medium text-red-700">{error}</p>}
 

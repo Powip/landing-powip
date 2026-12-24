@@ -2,14 +2,14 @@
 
 import { useState } from "react";
 import { CheckCircle2, Loader2, X } from "lucide-react";
-import DeliveryPhotoField from "./DeliveryPhotoField";
+import DeliveryPhotoField, { type DeliveryProof } from "./DeliveryPhotoField";
 import type { RepartidorDelivered, RepartidorOrder } from "./types";
 import type { CodeResult } from "./useRepPortal";
 
 interface ReleasedSheetProps {
   order: RepartidorOrder;
   onClose: () => void;
-  onSubmit: (photo: Blob) => Promise<CodeResult<RepartidorDelivered>>;
+  onSubmit: (proof: DeliveryProof) => Promise<CodeResult<RepartidorDelivered>>;
   onDelivered: (result: RepartidorDelivered) => void;
   /** Entrega validada: guarda la ubicación del celular junto a la foto. */
   withLocation?: boolean;
@@ -19,15 +19,15 @@ interface ReleasedSheetProps {
 
 // «Entregar (liberado por la tienda)»: sin código, pero con la misma foto obligatoria de la entrega.
 export default function ReleasedSheet({ order, onClose, onSubmit, onDelivered, withLocation = false, noCodeRequired = false }: ReleasedSheetProps) {
-  const [photo, setPhoto] = useState<Blob | null>(null);
+  const [proof, setProof] = useState<DeliveryProof | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const submit = async () => {
-    if (!photo || saving) return;
+    if (!proof || saving) return;
     setSaving(true);
     setError(null);
-    const result = await onSubmit(photo);
+    const result = await onSubmit(proof);
     setSaving(false);
     if (result.ok) onDelivered(result.data);
     else setError(result.message);
@@ -48,7 +48,7 @@ export default function ReleasedSheet({ order, onClose, onSubmit, onDelivered, w
           </button>
         </div>
 
-        <DeliveryPhotoField photo={photo} onChange={setPhoto} disabled={saving} withLocation={withLocation} />
+        <DeliveryPhotoField orderId={order.orderId} onChange={setProof} disabled={saving} withLocation={withLocation} />
 
         {error && (
           <p role="alert" className="mb-3 rounded-lg bg-red-50 px-3 py-2 text-sm font-medium text-red-700">
@@ -59,12 +59,13 @@ export default function ReleasedSheet({ order, onClose, onSubmit, onDelivered, w
         <button
           type="button"
           onClick={() => void submit()}
-          disabled={!photo || saving}
+          disabled={!proof || saving}
           className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#4C2FB5] px-4 py-3 text-sm font-semibold text-white disabled:opacity-40"
         >
           {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
           {saving ? "Enviando…" : "Confirmar entrega"}
         </button>
+        {proof && "photo" in proof && <p className="mt-2 text-center text-xs text-[#6B7280]">La foto se sube sola, no cierres el link.</p>}
       </div>
     </div>
   );

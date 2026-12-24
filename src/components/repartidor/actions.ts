@@ -6,13 +6,21 @@ import type { QueuedAction } from "./offline";
 export type SendOutcome =
   | { kind: "sent" }
   /** Sin señal o servidor caído: queda en cola y se reintenta. */
-  | { kind: "retry" }
+  | { kind: "retry"; status: number }
   /** El servidor la rechazó (motivo inválido, link anulado…): no se reintenta. */
-  | { kind: "rejected"; message: string };
+  | { kind: "rejected"; message: string; status: number };
 
 type FetchLike = (input: string, init: RequestInit) => Promise<Response>;
 
 const GENERIC_REJECT = "No se pudo registrar. Intenta de nuevo.";
+const UPLOAD_TIMEOUT_MS = 60_000;
+
+/** Sin señal (0) o servidor ocupado: vale la pena reintentar. */
+export const isTemporary = (status: number) => status === 0 || status >= 500 || status === 429 || status === 408;
+
+/** Con mala señal una subida puede quedar colgada para siempre: se corta y se reintenta. */
+const uploadSignal = () =>
+  typeof AbortSignal !== "undefined" && "timeout" in AbortSignal ? AbortSignal.timeout(UPLOAD_TIMEOUT_MS) : undefined;
 
 export function dataUrlToBlob(dataUrl: string): Blob {
   const [head, body] = dataUrl.split(",", 2);
@@ -60,12 +68,13 @@ export async function sendAction(
       headers: { "Idempotency-Key": action.key, ...(action.type === "CASH" ? { "Content-Type": "application/json" } : {}) },
       body: actionBody(action),
       cache: "no-store",
+      signal: uploadSignal(),
     });
   } catch {
-    return { kind: "retry" };
+    return { kind: "retry", status: 0 };
   }
   if (response.ok) return { kind: "sent" };
-  if (response.status >= 500 || response.status === 429 || response.status === 408) return { kind: "retry" };
+  if (isTemporary(response.status)) return { kind: "retry", status: response.status };
   let message = GENERIC_REJECT;
   try {
     const body = (await response.json()) as { message?: unknown };
@@ -74,7 +83,7 @@ export async function sendAction(
   } catch {
     // respuesta sin JSON
   }
-  return { kind: "rejected", message };
+  return { kind: "rejected", message, status: response.status };
 }
 
 // Parte 3: código de entrega. Estas acciones NO van a la cola sin señal: el código se valida en el servidor
@@ -92,6 +101,11 @@ export type PostOutcome<T> =
 /** Entrega validada: comprobante del Yape o depósito del efectivo a la tienda. Solo con señal. */
 export function depositUrl(apiBase: string, token: string): string {
   return `${apiBase}/rep/${encodeURIComponent(token)}/deposit`;
+}
+
+/** Foto de una entrega ya registrada: sube aparte, con su propio id como llave. */
+export function photoUrl(apiBase: string, token: string, orderId: string): string {
+  return `${apiBase}/rep/${encodeURIComponent(token)}/orders/${encodeURIComponent(orderId)}/photo`;
 }
 
 /** Parte 5: cierre del día. Solo con señal, como el código: no va a la cola. */
@@ -135,23 +149,25 @@ export async function postJson<T>(
 }
 
 /**
- * Entrega con foto obligatoria (código o liberada): multipart con `photo` y los campos de texto. Solo con señal.
- * El depósito del efectivo usa el mismo envío con el archivo en `file`.
+ * Entrega (código o liberada): multipart con los campos de texto y la foto, si va en el mismo envío. Solo con señal.
+ * La foto que sube aparte usa el mismo envío; el depósito del efectivo también, con el archivo en `file`.
  */
 export async function postForm<T>(
   fetchImpl: FetchLike,
   url: string,
   key: string,
   fields: Record<string, string>,
-  photo: Blob,
+  photo: Blob | null,
   fileField: "photo" | "file" = "photo",
 ): Promise<PostOutcome<T>> {
   const form = new FormData();
   for (const [name, value] of Object.entries(fields)) form.append(name, value);
-  form.append(fileField, photo, fileField === "file" ? "comprobante.jpg" : "entrega.jpg");
+  if (photo) form.append(fileField, photo, fileField === "file" ? "comprobante.jpg" : "entrega.jpg");
   let response: Response;
   try {
-    response = await fetchImpl(url, { method: "POST", headers: { "Idempotency-Key": key }, body: form, cache: "no-store" });
+    response = await fetchImpl(url, {
+      method: "POST", headers: { "Idempotency-Key": key }, body: form, cache: "no-store", signal: uploadSignal(),
+    });
   } catch {
     return { ok: false, status: 0, message: NEED_SIGNAL };
   }
@@ -174,23 +190,53 @@ async function readOutcome<T>(response: Response): Promise<PostOutcome<T>> {
   return { ok: false, status: response.status, message: GENERIC_REJECT };
 }
 
-/** Reduce la foto en el celular (máx. 1600 px, JPG 0,8) para que suba rápido con mala señal. */
-export async function compressPhoto(file: File, maxSide = 1600, quality = 0.8): Promise<Blob> {
+const MAX_SIDE = 1600;
+const QUALITY = 0.75;
+/** Tope del servidor. */
+const MAX_BYTES = 5 * 1024 * 1024;
+
+type Drawable = { source: CanvasImageSource; width: number; height: number; release: () => void };
+
+/** Lee la foto ya derecha (orientación del celular). Con HEIC, Safari no puede con createImageBitmap pero sí con <img>. */
+async function readImage(file: File): Promise<Drawable> {
   try {
-    const bitmap = await createImageBitmap(file);
-    const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.round(bitmap.width * scale);
-    canvas.height = Math.round(bitmap.height * scale);
-    canvas.getContext("2d")?.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-    bitmap.close();
-    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", quality));
-    if (blob) return blob;
+    const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
+    return { source: bitmap, width: bitmap.width, height: bitmap.height, release: () => bitmap.close() };
   } catch {
-    // El navegador no pudo leerla (p. ej. HEIC): se intenta con el archivo original.
+    const url = URL.createObjectURL(file);
+    try {
+      const image = new Image();
+      image.src = url;
+      await image.decode();
+      return { source: image, width: image.naturalWidth, height: image.naturalHeight, release: () => URL.revokeObjectURL(url) };
+    } catch (problem) {
+      URL.revokeObjectURL(url);
+      throw problem;
+    }
   }
-  if (/^image\/(jpeg|png|webp)$/.test(file.type)) return file;
-  throw new Error("Usa una foto JPG o PNG.");
+}
+
+/** Reduce la foto en el celular (máx. 1600 px, JPG 0,75) para que suba rápido con mala señal. */
+export async function compressPhoto(file: File, maxSide = MAX_SIDE, quality = QUALITY): Promise<Blob> {
+  try {
+    const image = await readImage(file);
+    try {
+      const scale = Math.min(1, maxSide / Math.max(image.width, image.height));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(image.width * scale));
+      canvas.height = Math.max(1, Math.round(image.height * scale));
+      const context = canvas.getContext("2d");
+      context?.drawImage(image.source, 0, 0, canvas.width, canvas.height);
+      const blob = context && (await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", quality)));
+      if (blob) return blob;
+    } finally {
+      image.release();
+    }
+  } catch {
+    // El navegador no pudo leerla: se intenta con el archivo original.
+  }
+  if (/^image\/(jpeg|png|webp)$/.test(file.type) && file.size > 0 && file.size <= MAX_BYTES) return file;
+  throw new Error("No pudimos leer esta foto. Toma otra con «Tomar foto».");
 }
 
 export function blobToDataUrl(blob: Blob): Promise<string> {

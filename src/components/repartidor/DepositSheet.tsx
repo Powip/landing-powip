@@ -1,12 +1,11 @@
 "use client";
 
 import { useState } from "react";
-import { Camera, CheckCircle2, Clock, Loader2, Upload, X, XCircle } from "lucide-react";
-import { compressPhoto } from "./actions";
+import { CheckCircle2, Clock, Loader2, Upload, X, XCircle } from "lucide-react";
 import { parseAmount, VOUCHER_METHODS } from "./CollectSheet";
 import { money, timeLabel } from "./format";
 import PayToBlock from "./PayToBlock";
-import { readPhotoMeta, rememberPhotoMeta } from "./photoMeta";
+import PhotoPicker from "./PhotoPicker";
 import type { RepartidorCashDeposit, RepartidorDepositStatus, RepartidorPayTo, RepartidorVoucherMethod } from "./types";
 import type { RepPortalState } from "./useRepPortal";
 
@@ -91,27 +90,12 @@ export default function DepositSheet({ summary, payTo, onClose, onSubmit, onDone
   const [amountText, setAmountText] = useState(summary.missing > 0 ? String(summary.missing) : "");
   const [method, setMethod] = useState<RepartidorVoucherMethod | null>(null);
   const [photo, setPhoto] = useState<Blob | null>(null);
-  const [preview, setPreview] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const amount = parseAmount(amountText);
   const amountProblem = amount === null ? "Escribe el monto que depositaste." : null;
   const canSend = !busy && !amountProblem && method !== null && photo !== null;
-
-  async function pickPhoto(file: File | undefined) {
-    if (!file) return;
-    setError(null);
-    try {
-      const [small, meta] = await Promise.all([compressPhoto(file), readPhotoMeta(file, false)]);
-      const compressed = rememberPhotoMeta(small, meta);
-      if (preview) URL.revokeObjectURL(preview);
-      setPhoto(compressed);
-      setPreview(URL.createObjectURL(compressed));
-    } catch (problem) {
-      setError((problem as Error).message);
-    }
-  }
 
   async function submit() {
     if (!canSend || amount === null || method === null || photo === null) return;
@@ -175,22 +159,7 @@ export default function DepositSheet({ summary, payTo, onClose, onSubmit, onDone
           {amountProblem ?? "Escribe el monto exacto que se ve en el comprobante."}
         </p>
 
-        <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-[#6B7280]">Foto del comprobante</p>
-        <label className="mb-4 flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-[#156588] bg-[#F3F4F6] px-4 py-3 text-sm font-semibold text-[#156588]">
-          <Camera className="h-4 w-4" />
-          {photo ? "Cambiar foto" : "Foto del comprobante"}
-          <input
-            type="file"
-            accept="image/*"
-            className="hidden"
-            data-testid="deposit-photo"
-            onChange={(event) => void pickPhoto(event.target.files?.[0])}
-          />
-        </label>
-        {preview && (
-          // eslint-disable-next-line @next/next/no-img-element -- vista previa local (blob:)
-          <img src={preview} alt="Foto del comprobante" className="mb-4 max-h-48 w-full rounded-lg bg-[#F3F4F6] object-contain" />
-        )}
+        <PhotoPicker photo={photo} onChange={setPhoto} title="Foto del comprobante" kind="deposito" testId="deposit-photo" disabled={busy} />
 
         {error && (
           <p role="alert" className="mb-3 rounded-lg bg-red-50 px-3 py-2 text-sm font-medium text-red-700">
