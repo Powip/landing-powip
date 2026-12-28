@@ -14,7 +14,8 @@ interface DeliveredPhotoProps {
 
 /** Un pedido entregado cuya foto todavía no llegó a la tienda. */
 export function photoMissing(order: RepartidorOrder): boolean {
-  return order.status === "DELIVERED" && (Boolean(order.photoWaiting) || order.photo?.state === "PENDING");
+  const state = typeof order.photo === "string" ? order.photo : order.photo?.state;
+  return order.status === "DELIVERED" && (Boolean(order.photoWaiting) || state === "PENDING");
 }
 
 // Foto de una entrega ya registrada: sube sola; si el celular la perdió o el servidor no la aceptó, se toma otra acá.

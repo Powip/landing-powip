@@ -14,6 +14,8 @@ export type RepartidorOrderFailure = RepartidorFailureReason | "STORE_REJECTED";
 export type RepartidorReviewMode = "DIRECT" | "DOUBLE_CHECK";
 export type RepartidorReviewStatus = "PENDING" | "APPROVED" | "REJECTED";
 
+export type RepartidorPhotoState = "OK" | "PENDING" | "NONE";
+
 export interface RepartidorOrder {
   orderId: string;
   orderNumber: string;
@@ -58,8 +60,11 @@ export interface RepartidorOrder {
   reviewStatus?: RepartidorReviewStatus | null;
   /** Motivo de la tienda al marcarla no conforme. */
   reviewReason?: string | null;
-  /** Foto de la entrega según la tienda. PENDING: todavía no llegó · NONE: el repartidor dijo por qué no pudo tomarla. */
-  photo?: { state: "OK" | "PENDING" | "NONE"; reason: string | null } | null;
+  /**
+   * Foto de la entrega según la tienda. PENDING: todavía no llegó · NONE: el repartidor dijo por qué no pudo tomarla.
+   * Un ms-ventas anterior manda solo el estado, como texto.
+   */
+  photo?: { state: RepartidorPhotoState; reason: string | null } | RepartidorPhotoState | null;
   /** Solo en el celular: la foto está guardada y subiendo. */
   photoWaiting?: boolean;
   /** Solo en el celular: el servidor no aceptó la foto; hay que tomar otra. */
