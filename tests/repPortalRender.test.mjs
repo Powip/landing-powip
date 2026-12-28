@@ -233,6 +233,12 @@ test("detalle: liberado por la tienda muestra «Entregar (liberado por la tienda
   assert.match(done, /Liberada por la tienda, sin código/);
 });
 
+test("detalle: liberado por la tienda con cobro pendiente no deja entregar y dice por qué", () => {
+  const html = detail({ code: { state: "ready", attemptsLeft: 5, releaseStatus: "APPROVED" }, needsCollection: true, uncoveredAmount: 50 });
+  assert.match(html, /disabled=""[^>]*>(?:(?!<button).)*Entregar \(liberado por la tienda\)/);
+  assert.match(html, /Primero registra el cobro/);
+});
+
 test("detalle: rechazo de la tienda y pedido sin código", () => {
   assert.match(detail({ code: { state: "ready", releaseStatus: "REJECTED", attemptsLeft: 5 } }), /La tienda no liberó la entrega/);
   const missing = detail({ code: { state: "missing", releaseStatus: "NONE", attemptsLeft: 5 } });
@@ -777,6 +783,12 @@ test("foto perdida o rechazada: pide otra con el motivo; con foto o con motivo d
     const fine = render(link({ orders: [deliveredOrder({ photo: { state, reason: null } })] }));
     assert.doesNotMatch(fine, /rep-photo-|Falta subir/);
   }
+});
+
+test("foto como texto (servidor anterior): PENDING pide la foto; OK y NONE no", () => {
+  assert.match(render(link({ orders: [deliveredOrder({ photo: "PENDING" })] })), /Falta la foto/);
+  for (const photo of ["OK", "NONE"])
+    assert.doesNotMatch(render(link({ orders: [deliveredOrder({ photo })] })), /Falta la foto/);
 });
 
 test("link cerrado con fotos por subir: pide no cerrar la página", () => {

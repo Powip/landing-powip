@@ -268,12 +268,13 @@ export default function OrderDetail({
               <button
                 type="button"
                 onClick={onDeliverReleased}
-                disabled={busy !== null}
+                disabled={busy !== null || mustCollect}
                 className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#4C2FB5] px-4 py-3 text-sm font-semibold text-white disabled:opacity-40"
               >
                 <CheckCircle2 className="h-4 w-4" />
                 Entregar (liberado por la tienda)
               </button>
+              {mustCollect && <p className="text-center text-xs text-[#6B7280]">{blockedText}</p>}
             </>
           )}
 
