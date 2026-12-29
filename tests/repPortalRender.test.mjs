@@ -29,7 +29,8 @@ function load(filename, dependencies, globals = {}) {
 }
 
 const format = load("../src/components/repartidor/format.ts", {});
-const orderCard = load("../src/components/repartidor/OrderCard.tsx", { "./format": format });
+const cambioTag = load("../src/components/repartidor/CambioTag.tsx", {});
+const orderCard = load("../src/components/repartidor/OrderCard.tsx", { "./CambioTag": cambioTag, "./format": format });
 const offline = load("../src/components/repartidor/offline.ts", {});
 const actions = load("../src/components/repartidor/actions.ts", {}, { FormData, Blob, atob });
 const photoMeta = load("../src/components/repartidor/photoMeta.ts", {}, { WeakMap, Promise, Number, Date, setTimeout, clearTimeout });
@@ -888,4 +889,11 @@ test("día cerrado: dice cómo quedó el efectivo", () => {
   assert.match(closed(deposit({ cashExpected: 100, deposited: 100, approved: 100 })), /Depositaste S\/ 100\.00\. Finanzas ya lo validó\./);
   assert.doesNotMatch(closed(deposit({ cashExpected: 100, missing: 100 })), /rep-rendition/);
   assert.doesNotMatch(closed(deposit(), "CANCELLED"), /rep-rendition/);
+});
+
+test("tarjeta: un faltante o cambio dice qué es y de qué pedido viene; una venta no", () => {
+  const html = render(link({ orders: [order({ cambio: { tipo: "FALTANTE", origen: "ORD-000001" } })] }));
+  assert.match(html, /data-testid="rep-cambio"/);
+  assert.match(html, /FALTANTE<\/span>de ORD-000001/);
+  assert.doesNotMatch(render(link()), /rep-cambio/);
 });
