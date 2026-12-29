@@ -15,10 +15,12 @@ interface ReleasedSheetProps {
   withLocation?: boolean;
   /** La tienda no pide código: la hoja se llama «Confirmar entrega» y no habla de liberación. */
   noCodeRequired?: boolean;
+  /** false = la tienda no pide foto en esta entrega: se confirma sin ella (si la toma, se guarda). Por defecto se pide. */
+  requirePhoto?: boolean;
 }
 
-// «Entregar (liberado por la tienda)»: sin código, pero con la misma foto obligatoria de la entrega.
-export default function ReleasedSheet({ order, onClose, onSubmit, onDelivered, withLocation = false, noCodeRequired = false }: ReleasedSheetProps) {
+// «Entregar (liberado por la tienda)»: sin código, pero con la misma foto de la entrega (obligatoria salvo que la tienda no la pida).
+export default function ReleasedSheet({ order, onClose, onSubmit, onDelivered, withLocation = false, noCodeRequired = false, requirePhoto = true }: ReleasedSheetProps) {
   const [proof, setProof] = useState<DeliveryProof | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -48,7 +50,7 @@ export default function ReleasedSheet({ order, onClose, onSubmit, onDelivered, w
           </button>
         </div>
 
-        <DeliveryPhotoField orderId={order.orderId} onChange={setProof} disabled={saving} withLocation={withLocation} />
+        <DeliveryPhotoField orderId={order.orderId} onChange={setProof} disabled={saving} withLocation={withLocation} required={requirePhoto} />
 
         {error && (
           <p role="alert" className="mb-3 rounded-lg bg-red-50 px-3 py-2 text-sm font-medium text-red-700">

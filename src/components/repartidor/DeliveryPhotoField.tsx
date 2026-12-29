@@ -1,10 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import PhotoPicker from "./PhotoPicker";
 
-/** Prueba de la entrega: la foto, o por qué no se pudo tomar. */
-export type DeliveryProof = { photo: Blob } | { noPhotoReason: string };
+/**
+ * Prueba de la entrega: la foto, o por qué no se pudo tomar. `skipPhoto`: la tienda no pide foto en esta entrega y el
+ * repartidor no la tomó; se confirma sin ella.
+ */
+export type DeliveryProof = { photo: Blob } | { noPhotoReason: string } | { skipPhoto: true };
 
 const MIN_REASON = 3;
 
@@ -14,14 +17,23 @@ interface DeliveryPhotoFieldProps {
   disabled?: boolean;
   /** Entrega validada: guarda también la ubicación del celular al tomar la foto (pide permiso de GPS). */
   withLocation?: boolean;
+  /** false = la tienda no pide foto en esta entrega: es opcional y se puede confirmar sin ella. Por defecto se pide. */
+  required?: boolean;
 }
 
-// Foto obligatoria de la entrega. Si la cámara no funciona, el repartidor explica por qué: la tienda lo ve y puede subir
-// la foto que le mande por WhatsApp.
-export default function DeliveryPhotoField({ orderId, onChange, disabled, withLocation = false }: DeliveryPhotoFieldProps) {
+// Foto de la entrega. Si la tienda la pide y la cámara no funciona, el repartidor explica por qué: la tienda lo ve y puede
+// subir la foto que le mande por WhatsApp. Si la tienda no la pide, es opcional: sin foto se confirma igual.
+export default function DeliveryPhotoField({ orderId, onChange, disabled, withLocation = false, required = true }: DeliveryPhotoFieldProps) {
   const [photo, setPhoto] = useState<Blob | null>(null);
   const [cannot, setCannot] = useState(false);
   const [reason, setReason] = useState("");
+
+  // Foto opcional: la prueba queda lista desde el inicio («sin foto») y cambia a la foto si el repartidor la toma.
+  useEffect(() => {
+    if (!required) onChange({ skipPhoto: true });
+    else if (photo === null && !cannot) onChange(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- solo reacciona al cambio de `required`
+  }, [required]);
 
   const emitReason = (text: string) => onChange(text.trim().length >= MIN_REASON ? { noPhotoReason: text.trim() } : null);
 
@@ -66,9 +78,9 @@ export default function DeliveryPhotoField({ orderId, onChange, disabled, withLo
         photo={photo}
         onChange={(next) => {
           setPhoto(next);
-          onChange(next ? { photo: next } : null);
+          onChange(next ? { photo: next } : required ? null : { skipPhoto: true });
         }}
-        title="Foto de la entrega (obligatoria)"
+        title={required ? "Foto de la entrega (obligatoria)" : "Foto de la entrega (opcional)"}
         hint={`El paquete con el cliente o en la puerta.${withLocation ? " Se guarda la hora y tu ubicación." : ""}`}
         kind="entrega"
         orderId={orderId}
@@ -76,17 +88,19 @@ export default function DeliveryPhotoField({ orderId, onChange, disabled, withLo
         disabled={disabled}
         withLocation={withLocation}
       />
-      <button
-        type="button"
-        disabled={disabled}
-        onClick={() => {
-          setCannot(true);
-          emitReason(reason);
-        }}
-        className="-mt-2 text-sm font-semibold text-[#4C2FB5] underline"
-      >
-        No puedo tomar la foto
-      </button>
+      {required && (
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => {
+            setCannot(true);
+            emitReason(reason);
+          }}
+          className="-mt-2 text-sm font-semibold text-[#4C2FB5] underline"
+        >
+          No puedo tomar la foto
+        </button>
+      )}
     </div>
   );
 }
