@@ -16,7 +16,7 @@ vm.runInNewContext(compiled, { exports: m, require });
 
 const nada = () => {};
 const caso = (mas = {}) => ({
-  titulo: "Tu cambio", mensaje: null, llevamos: ["1 × Polo L"], entregas: ["1 × Polo M"], porAgencia: false, envio: { paga: "negocio", monto: null }, pago: null, aFavor: null,
+  id: "c1", titulo: "Tu cambio", mensaje: null, llevamos: ["1 × Polo L"], entregas: ["1 × Polo M"], porAgencia: false, envio: { paga: "negocio", monto: null }, pago: null, aFavor: null,
   faltaAceptar: false, enviarA: null, guia: null, pasos: [{ texto: "Solicitud recibida", hecho: true }, { texto: "Entregado", hecho: false }], ...mas,
 });
 const ver = (mas) => renderToStaticMarkup(React.createElement(m.CasoVista, { caso: caso(mas), ocupado: false, onAceptar: nada, onGuia: nada, onFoto: nada }));
@@ -32,13 +32,15 @@ test("muestra qué recibe, qué entrega, quién paga y el avance", () => {
 
 test("pide aceptar, y por Shalom da los datos y el formulario", () => {
   assert.ok(ver({ faltaAceptar: true }).includes("Acepto y continuamos"));
-  const guia = { editable: true, numero: null, codigo: null, conClave: false, conFoto: false, oficina: null, noEncontrada: false };
+  const guia = { editable: true, pideClave: false, numero: null, codigo: null, conClave: false, conFoto: false, oficina: null, noEncontrada: false };
   const enviarA = { agencia: "CERES", nombre: "Tienda", documento: "20123456789", telefono: "999888777", flete: "negocio" };
   const html = ver({ porAgencia: true, enviarA, guia });
   for (const t of ["Nos envías", "RUC", "Por pagar en destino", "Nro tracking (número de guía)", "Adjuntar foto de la guía"]) assert.ok(html.includes(t), t);
   assert.ok(ver({ guia: { ...guia, noEncontrada: true, conFoto: true } }).includes("Shalom no encuentra esa guía"));
   const despues = ver({ guia: { ...guia, editable: false, numero: "96120001" } });
   assert.ok(despues.includes("Registraste la guía 96120001.") && !despues.includes("<form"));
+  const clave = ver({ guia: { ...guia, editable: false, pideClave: true, numero: "96120001" } });
+  assert.ok(clave.includes("Nos falta la clave") && !clave.includes("Nro tracking") && !clave.includes("Adjuntar foto"));
 });
 
 test("el reporte dice qué falta; con un solo producto ya viene elegido", () => {

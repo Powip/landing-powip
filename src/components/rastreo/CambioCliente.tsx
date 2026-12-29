@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNod
 
 /** Lo que arma ms-ventas en `GET tracking/:orderNumber/cambio`: la página solo lo muestra. */
 export interface CasoCliente {
+  id: string;
   titulo: string;
   mensaje: string | null;
   llevamos: string[];
@@ -15,14 +16,14 @@ export interface CasoCliente {
   aFavor: { como: "saldo" | "devuelto" | "por_devolver"; monto: number } | null;
   faltaAceptar: boolean;
   enviarA: { agencia: string; nombre: string; documento: string; telefono: string; flete: "cliente" | "negocio" } | null;
-  guia: { editable: boolean; numero: string | null; codigo: string | null; conClave: boolean; conFoto: boolean; oficina: string | null; noEncontrada: boolean } | null;
+  guia: { editable: boolean; /** Shalom ya lo tiene: solo falta la clave. */ pideClave: boolean; numero: string | null; codigo: string | null; conClave: boolean; conFoto: boolean; oficina: string | null; noEncontrada: boolean } | null;
   pasos: Array<{ texto: string; hecho: boolean }>;
 }
 export interface CambioDelLink {
   autorizado: boolean;
   hayCaso: boolean;
   puedeReportar: boolean;
-  caso: CasoCliente | null;
+  casos: CasoCliente[];
   productos: Array<{ id: string; nombre: string }>;
   t?: string | null;
 }
@@ -110,7 +111,7 @@ export function CasoVista({ caso: c, ocupado, onAceptar, onGuia, onFoto }: { cas
           </dl>
         </div>
       )}
-      {c.guia?.editable && <GuiaForm guia={c.guia} ocupado={ocupado} onGuia={onGuia} onFoto={onFoto} />}
+      {c.guia && (c.guia.editable || c.guia.pideClave) && <GuiaForm guia={c.guia} ocupado={ocupado} onGuia={onGuia} onFoto={onFoto} />}
       {c.guia && !c.guia.editable && c.guia.numero && <p className="text-white/80 text-sm">Registraste la guía {c.guia.numero}.</p>}
       {c.pasos.length > 0 && (
         <ol aria-label="Avance" className="space-y-2 border-t border-white/10 pt-4 text-sm">
@@ -132,12 +133,22 @@ function GuiaForm({ guia: g, ocupado, onGuia, onFoto }: { guia: NonNullable<Caso
   const [error, setError] = useState("");
   const enviar = async (e: FormEvent) => {
     e.preventDefault();
-    const d = datosGuia(numero, codigo, clave);
+    const d = g.pideClave ? datosGuia("", "", clave) : datosGuia(numero, codigo, clave);
     if (typeof d === "string") return setError(d);
     if (!Object.keys(d).length) return setError("Escribe al menos un dato de tu guía.");
     setError("");
     if (await onGuia(d)) setClave("");
   };
+  if (g.pideClave) return (
+    <form onSubmit={(e) => void enviar(e)} className="space-y-3 border-t border-white/10 pt-4 text-sm">
+      <p className="text-white/80">Nos falta la clave de tu envío para poder recogerlo.</p>
+      <label className="block text-white/70">Clave (4 dígitos)
+        <input inputMode="numeric" autoComplete="off" maxLength={4} value={clave} onChange={(e) => setClave(e.target.value.replace(/\D/g, ""))} className={campo} />
+      </label>
+      {error && <Error>{error}</Error>}
+      <button type="submit" disabled={ocupado || clave.length !== 4} className={principal}>{ocupado ? "Guardando..." : "Guardar"}</button>
+    </form>
+  );
   return (
     <form onSubmit={(e) => void enviar(e)} className="space-y-3 border-t border-white/10 pt-4 text-sm">
       <p className="text-white/80">Cuando dejes el producto en la agencia, registra aquí los datos de tu guía.</p>
@@ -228,8 +239,12 @@ function PideDigitos({ titulo, onDigitos }: { titulo: string; onDigitos: (p: str
  * FEAT-44 T6: el faltante, cambio o devolución del pedido, y «¿Un problema con tu pedido?». Pide el token del link o
  * los 4 dígitos; con los dígitos el servidor devuelve el token, porque valen pocas veces por hora.
  */
-export default function CambioCliente({ orderNumber, apiBase, trackingToken, phoneLast4 }: {
-  orderNumber: string; apiBase: string | undefined; trackingToken: string; phoneLast4: string;
+export default function CambioCliente({ orderNumber, apiBase, trackingToken, phoneLast4, onToken }: {
+  orderNumber: string; apiBase: string | undefined; trackingToken: string;
+  /** Los 4 dígitos, si la página ya comprobó que son los del pedido. */
+  phoneLast4: string;
+  /** La página deja de usar los dígitos: valen pocas veces por hora. */
+  onToken: (t: string) => void;
 }) {
   const [data, setData] = useState<CambioDelLink | null>(null);
   const [token, setToken] = useState(trackingToken);
@@ -240,35 +255,37 @@ export default function CambioCliente({ orderNumber, apiBase, trackingToken, pho
   // Una respuesta vieja nunca pisa a la de una acción posterior.
   const vuelta = useRef(0);
 
-  const ver = useCallback(async (cred: { t?: string; p?: string }, avisar = false) => {
-    if (!base) return;
+  const ver = useCallback(async (cred: { t?: string; p?: string }, avisar = false): Promise<string | null> => {
+    if (!base) return null;
     const mia = ++vuelta.current;
     const q = cred.t ? `?t=${encodeURIComponent(cred.t)}` : cred.p ? `?p=${cred.p}` : "";
     try {
       const res = await fetch(`${base}/cambio${q}`, { cache: "no-store" });
-      if (mia !== vuelta.current) return;
+      if (mia !== vuelta.current) return null;
       if (!res.ok) {
         if (avisar) setError(res.status === 429 ? "Demasiados intentos. Espera unos minutos." : res.status === 403 ? "Esos dígitos no coinciden. Revisa e intenta de nuevo." : "No pudimos cargar tu solicitud. Intenta de nuevo.");
         // Un token viejo o mal copiado: queda la vista sin credencial, que pide los 4 dígitos.
         else if (res.status === 403 && cred.t) { setToken(""); }
-        return;
+        return null;
       }
       const json = (await res.json()) as CambioDelLink;
-      if (mia !== vuelta.current) return;
-      setError("");
+      if (mia !== vuelta.current) return null;
+      if (avisar) setError("");
       setData(json);
       if (json.t) setToken(json.t);
+      return json.t ?? null;
     } catch {
       if (avisar && mia === vuelta.current) setError("Error de conexión. Intenta de nuevo.");
+      return null;
     }
   }, [base]);
 
   useEffect(() => { void ver(token ? { t: token } : {}); }, [ver, token]);
   // Ya los escribió en la página para ver su clave.
-  useEffect(() => { if (!token && /^\d{4}$/.test(phoneLast4)) void ver({ p: phoneLast4 }); }, [ver, token, phoneLast4]);
+  useEffect(() => { if (!token && /^\d{4}$/.test(phoneLast4)) void ver({ p: phoneLast4 }).then((t) => { if (t) onToken(t); }); }, [ver, token, phoneLast4, onToken]);
 
   // Con un caso a la vista, se mantiene al día sin pisar lo que se está guardando.
-  const seguir = !!token && !!data?.caso && !ocupado;
+  const seguir = !!token && !!data?.casos.length && !ocupado;
   useEffect(() => {
     if (!seguir) return;
     const id = setInterval(() => { if (!document.hidden) void ver({ t: token }); }, 60_000);
@@ -290,6 +307,8 @@ export default function CambioCliente({ orderNumber, apiBase, trackingToken, pho
       if (!res.ok) {
         const propio = [403, 409, 422].includes(res.status) && typeof json?.message === "string" ? json.message : "";
         setError(res.status === 429 ? "Demasiados intentos. Espera unos minutos." : res.status === 413 ? "La foto pesa más de 5 MB. Prueba con otra." : propio || "No pudimos guardarlo. Intenta de nuevo.");
+        // La tienda lo cambió mientras tanto: se muestra cómo quedó, con el aviso.
+        if (res.status === 409) void ver({ t: token });
         return false;
       }
       if (mia === vuelta.current && json) setData(json as CambioDelLink);
@@ -303,17 +322,17 @@ export default function CambioCliente({ orderNumber, apiBase, trackingToken, pho
   };
 
   if (!data || (!data.hayCaso && !data.puedeReportar)) return null;
-  const foto = (f: File) => { const cuerpo = new FormData(); cuerpo.append("foto", f); void mandar("cambio/foto", cuerpo); };
+  const foto = (casoId: string, f: File) => { const cuerpo = new FormData(); cuerpo.append("casoId", casoId); cuerpo.append("foto", f); void mandar("cambio/foto", cuerpo); };
   const pideDigitos = !data.autorizado;
   return (
     <>
       {pideDigitos && (data.hayCaso || abierto) && (
         <PideDigitos titulo={data.hayCaso ? "Tienes una solicitud en este pedido" : "¿Un problema con tu pedido?"} onDigitos={(p) => void ver({ p }, true)} />
       )}
-      {data.caso && (
-        <CasoVista key={`${data.caso.guia?.numero ?? ""}|${data.caso.guia?.codigo ?? ""}`} caso={data.caso} ocupado={ocupado}
-          onAceptar={() => void mandar("cambio/aceptar", {})} onGuia={(d) => mandar("cambio/guia", d)} onFoto={foto} />
-      )}
+      {data.casos.map((c) => (
+        <CasoVista key={`${c.id}|${c.guia?.numero ?? ""}|${c.guia?.codigo ?? ""}`} caso={c} ocupado={ocupado}
+          onAceptar={() => void mandar("cambio/aceptar", { casoId: c.id })} onGuia={(d) => mandar("cambio/guia", { ...d, casoId: c.id })} onFoto={(f) => foto(c.id, f)} />
+      ))}
       {!pideDigitos && data.puedeReportar && abierto && (
         <ReporteForm productos={data.productos} ocupado={ocupado} onEnviar={(r) => void mandar("reporte", r).then((ok) => { if (ok) setAbierto(false); })} />
       )}

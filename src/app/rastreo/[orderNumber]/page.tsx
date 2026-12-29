@@ -125,11 +125,14 @@ export default function RastreoPage() {
 
   // Token secreto del link del cliente (?t=): sin él el API no devuelve la clave de envío.
   const rawToken = useSearchParams()?.get("t") ?? "";
-  const trackingToken = /^[A-Za-z0-9_-]{1,128}$/.test(rawToken) ? rawToken : "";
+  const urlToken = /^[A-Za-z0-9_-]{1,128}$/.test(rawToken) ? rawToken : "";
+  // El que devuelve el servidor al entrar con los 4 dígitos, que valen pocas veces por hora.
+  const [tokenRecibido, setTokenRecibido] = useState("");
+  const trackingToken = tokenRecibido || urlToken;
   const appUrl = process.env.NEXT_PUBLIC_FRONTEND_URL;
   // Afirmación firmada de la cuenta Powip con sesión en este navegador (solo para el registro de visitas del dueño).
   // Con token y URL de la app, la primera consulta espera a whoami para llevar la identidad; sin ellos no hay nada que esperar.
-  const needsIdentity = Boolean(trackingToken && appUrl);
+  const needsIdentity = Boolean(urlToken && appUrl);
   const [identity, setIdentity] = useState("");
   const [phoneLast4, setPhoneLast4] = useState("");
   const [phoneInput, setPhoneInput] = useState("");
@@ -457,7 +460,8 @@ export default function RastreoPage() {
           orderNumber={orderNumber}
           apiBase={process.env.NEXT_PUBLIC_API_VENTAS}
           trackingToken={trackingToken}
-          phoneLast4={phoneLast4}
+          phoneLast4={keyLocked ? "" : phoneLast4}
+          onToken={setTokenRecibido}
         />
 
         {/* Timeline */}
