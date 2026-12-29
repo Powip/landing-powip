@@ -20,6 +20,8 @@ export interface RepartidorOrder {
   orderId: string;
   orderNumber: string;
   itemsSummary: string;
+  /** FEAT-44: no es una venta, es un faltante, cambio o recojo de otro pedido (un ms-ventas anterior no lo manda). */
+  cambio?: { tipo: "CAMBIO" | "FALTANTE" | "RECOJO" | "CANCELACION"; origen: string } | null;
   customerName: string;
   dniMasked: string | null;
   phone: string | null;
