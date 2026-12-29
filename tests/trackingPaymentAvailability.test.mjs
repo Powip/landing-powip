@@ -122,6 +122,7 @@ function harness(data) {
     "@/components/rastreo/brand": brandHelpers,
     "@/components/rastreo/AgencyPicker": { default: emptyComponent, __esModule: true },
     "@/components/rastreo/YapePanel": { default: emptyComponent, __esModule: true },
+    "@/components/rastreo/CambioCliente": { default: () => null, __esModule: true },
     "@/components/rastreo/ReceiptConfirm": { default: emptyComponent, receiptBody: () => null, __esModule: true },
     "@/components/rastreo/UpsellList": { default: emptyComponent, __esModule: true },
     "@/components/rastreo/RecompraFlow": { default: emptyComponent, __esModule: true },

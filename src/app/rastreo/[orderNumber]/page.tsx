@@ -29,6 +29,7 @@ import { reviewAmounts, totalBreakdown } from "@/components/rastreo/amounts";
 import { brandCssVars, brandInitials, readTrackingBrand } from "@/components/rastreo/brand";
 import AgencyPicker from "@/components/rastreo/AgencyPicker";
 import YapePanel from "@/components/rastreo/YapePanel";
+import CambioCliente from "@/components/rastreo/CambioCliente";
 import ReceiptConfirm from "@/components/rastreo/ReceiptConfirm";
 import UpsellList from "@/components/rastreo/UpsellList";
 import RecompraFlow from "@/components/rastreo/RecompraFlow";
@@ -450,6 +451,14 @@ export default function RastreoPage() {
             </div>
           </div>
         </div>
+
+        {/* Faltante, cambio o devolución, y «¿Un problema con tu pedido?» */}
+        <CambioCliente
+          orderNumber={orderNumber}
+          apiBase={process.env.NEXT_PUBLIC_API_VENTAS}
+          trackingToken={trackingToken}
+          phoneLast4={phoneLast4}
+        />
 
         {/* Timeline */}
         {!isCancelled && (

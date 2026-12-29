@@ -54,6 +54,7 @@ const page = load("../src/app/rastreo/[orderNumber]/page.tsx", {
   "@/components/rastreo/brand": brandHelpers,
   "@/components/rastreo/AgencyPicker": { default: emptyComponent, __esModule: true },
   "@/components/rastreo/YapePanel": { default: emptyComponent, __esModule: true },
+  "@/components/rastreo/CambioCliente": { default: emptyComponent, __esModule: true },
   "@/components/rastreo/ReceiptConfirm": receiptConfirm,
   "@/components/rastreo/UpsellList": { default: emptyComponent, __esModule: true },
   "@/components/rastreo/RecompraFlow": { default: () => React.createElement("i", null, "RECOMPRA-FLOW"), __esModule: true },
