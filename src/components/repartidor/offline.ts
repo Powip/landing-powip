@@ -1,4 +1,4 @@
-import type { RepartidorFailureReason, RepartidorLink, RepartidorOrder, RepartidorVoucherMethod } from "./types";
+import type { RepartidorFailureReason, RepartidorLink, RepartidorOrder, RepartidorRevision, RepartidorVoucherMethod } from "./types";
 
 // Portal del repartidor sin señal (parte 2). La última lista buena queda en localStorage para mostrarla con
 // «Sin conexión · datos de las HH:MM». Las acciones que no se pudieron enviar quedan en cola con su
@@ -51,7 +51,22 @@ export interface QueuedCollect {
   createdAt: string;
 }
 
-export type QueuedAction = QueuedFailed | QueuedCollect;
+/** FEAT-44: revisión de lo que entrega el cliente. La foto sube aparte (`photoPending`), salvo que el celular no la guarde. */
+export interface QueuedReview {
+  type: "REVISION";
+  key: string;
+  orderId: string;
+  orderNumber: string;
+  resultado: RepartidorRevision;
+  /** La foto quedó en `photoStore` como «recojo» y sube después de la revisión. */
+  photoPending: boolean;
+  photo: string | null;
+  meta?: Record<string, string>;
+  photoStored?: boolean;
+  createdAt: string;
+}
+
+export type QueuedAction = QueuedFailed | QueuedCollect | QueuedReview;
 
 const cacheKey = (token: string) => `powip-rep:${token}:link`;
 const queueKey = (token: string) => `powip-rep:${token}:queue`;
@@ -108,6 +123,11 @@ export function saveQueue(store: KeyValueStore, token: string, actions: QueuedAc
   }
 }
 
+const REVISION_NOTE = {
+  mal: "El producto no está como se entregó",
+  no_tiene: "El cliente no tiene el producto que debía entregar",
+};
+
 /** Lo que el repartidor ya hizo sin señal se ve al instante, marcado «Por enviar». */
 export function applyQueue(orders: RepartidorOrder[], queue: QueuedAction[]): RepartidorOrder[] {
   if (queue.length === 0) return orders;
@@ -120,6 +140,19 @@ export function applyQueue(orders: RepartidorOrder[], queue: QueuedAction[]): Re
         // Un entregado no cambia por un «No pude entregar» guardado antes.
         if (next.status !== "DELIVERED")
           next = { ...next, status: "FAILED", failureReason: action.reason, failureNote: action.note, pendingSync: true };
+        continue;
+      }
+      if (action.type === "REVISION") {
+        if (next.status === "DELIVERED" || !next.recojo) continue;
+        const bien = action.resultado === "bien";
+        next = {
+          ...next,
+          recojo: { ...next.recojo, resultado: action.resultado, porEnviar: true },
+          status: bien ? "ASSIGNED" : "FAILED",
+          failureReason: bien ? null : "OTRO",
+          failureNote: bien ? null : REVISION_NOTE[action.resultado as "mal" | "no_tiene"],
+          pendingSync: true,
+        };
         continue;
       }
       const amount = action.amount ?? next.uncoveredAmount;

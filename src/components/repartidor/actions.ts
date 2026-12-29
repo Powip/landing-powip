@@ -31,13 +31,15 @@ export function dataUrlToBlob(dataUrl: string): Blob {
   return new Blob([array], { type: mime });
 }
 
-const ACTION_PATH: Record<QueuedAction["type"], string> = { FAILED: "failed", VOUCHER: "voucher", CASH: "cash" };
+const ACTION_PATH: Record<QueuedAction["type"], string> = {
+  FAILED: "failed", VOUCHER: "voucher", CASH: "cash", REVISION: "revision",
+};
 
 export function actionUrl(apiBase: string, token: string, action: QueuedAction): string {
   return `${apiBase}/rep/${encodeURIComponent(token)}/orders/${encodeURIComponent(action.orderId)}/${ACTION_PATH[action.type]}`;
 }
 
-/** FAILED y VOUCHER van en multipart (pueden llevar foto); CASH va en JSON. */
+/** FAILED, REVISION y VOUCHER van en multipart (pueden llevar foto); CASH va en JSON. */
 export function actionBody(action: QueuedAction): FormData | string {
   if (action.type === "CASH") return JSON.stringify(action.amount === null ? {} : { amount: action.amount });
   const form = new FormData();
@@ -47,6 +49,12 @@ export function actionBody(action: QueuedAction): FormData | string {
     form.append("reason", action.reason);
     if (action.note) form.append("note", action.note);
     if (action.photo) form.append("photo", dataUrlToBlob(action.photo), "foto.jpg");
+    return form;
+  }
+  if (action.type === "REVISION") {
+    form.append("resultado", action.resultado);
+    if (action.photo) form.append("photo", dataUrlToBlob(action.photo), "recojo.jpg");
+    else if (action.photoPending) form.append("photoPending", "true");
     return form;
   }
   form.append("method", action.method ?? "YAPE");
@@ -106,6 +114,16 @@ export function depositUrl(apiBase: string, token: string): string {
 /** Foto de una entrega ya registrada: sube aparte, con su propio id como llave. */
 export function photoUrl(apiBase: string, token: string, orderId: string): string {
   return `${apiBase}/rep/${encodeURIComponent(token)}/orders/${encodeURIComponent(orderId)}/photo`;
+}
+
+/** FEAT-44: la foto de lo que entregó el cliente, después de su revisión. */
+export function reviewPhotoUrl(apiBase: string, token: string, orderId: string): string {
+  return `${apiBase}/rep/${encodeURIComponent(token)}/orders/${encodeURIComponent(orderId)}/revision/photo`;
+}
+
+/** FEAT-44: «Falta un producto». Solo con señal: el cobro lo recalcula el servidor. */
+export function missingUrl(apiBase: string, token: string, orderId: string): string {
+  return `${apiBase}/rep/${encodeURIComponent(token)}/orders/${encodeURIComponent(orderId)}/faltante`;
 }
 
 /** Parte 5: cierre del día. Solo con señal, como el código: no va a la cola. */

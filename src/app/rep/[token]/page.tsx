@@ -12,6 +12,7 @@ import DepositSheet, { DepositSummaryCard } from "@/components/repartidor/Deposi
 import FailedSheet from "@/components/repartidor/FailedSheet";
 import OrderCard from "@/components/repartidor/OrderCard";
 import OrderDetail from "@/components/repartidor/OrderDetail";
+import { RecojoPhoto, reviewPhotoMissing } from "@/components/repartidor/RecojoBlock";
 import { expiryLabel, money, timeLabel, todayLabel, UNAVAILABLE_REASON } from "@/components/repartidor/format";
 import { PhotoFailureContext } from "@/components/repartidor/PhotoPicker";
 import type { RepartidorCashDeposit, RepartidorClosing, RepartidorPayTo } from "@/components/repartidor/types";
@@ -182,14 +183,18 @@ function Portal({ portal }: { portal: RepPortalState }) {
   }
   if (!data.active) return <Unavailable message={data.status === "ACTIVE" ? NOT_FOUND : UNAVAILABLE_REASON[data.status]} />;
 
-  const missingPhotos = data.orders.filter(photoMissing);
+  const missingPhotos = data.orders.filter((order) => photoMissing(order) || reviewPhotoMissing(order));
+  // FEAT-44: lo que recogió y almacén todavía no confirmó.
+  const toReturn = data.orders.filter((order) => order.recojo?.devolver);
   const closeBlock = portal.offline
     ? "Necesitas señal para cerrar el día."
     : portal.pending > 0
       ? "Espera a que se envíen tus acciones guardadas."
       : missingPhotos.length > 0
         ? `Falta subir la foto de ${missingPhotos.map((order) => order.orderNumber).join(", ")}.`
-        : null;
+        : toReturn.length > 0
+          ? `Devuelve a almacén lo que recogiste en ${toReturn.map((order) => order.orderNumber).join(", ")}.`
+          : null;
   const total = data.orders.length;
   const delivered = data.orders.filter((order) => order.status === "DELIVERED").length;
   const failed = data.orders.filter((order) => order.status === "FAILED").length;
@@ -367,6 +372,15 @@ function Portal({ portal }: { portal: RepPortalState }) {
           onDeliverNoCode={() => setReleasingId(openOrder.orderId)}
           reviewMode={reviewMode}
           payTo={payTo}
+          onReview={async (resultado, photo) => {
+            const result = await portal.review(openOrder, resultado, photo);
+            if (result.kind === "queued") setNotice(`Sin señal: la revisión de ${openOrder.orderNumber} quedó guardada y se enviará al volver la conexión.`);
+            else if (result.kind === "sent" && resultado !== "bien") setNotice(`Avisamos a la tienda: no se hizo el cambio de ${openOrder.orderNumber}.`);
+            return result;
+          }}
+          onAddReviewPhoto={(photo) => portal.addReviewPhoto(openOrder, photo)}
+          onRetryPhotos={portal.retryPhotos}
+          onMissing={async (items) => toOutcome(await portal.reportMissing(openOrder, items))}
         />
         {sheet}
         {codeSheet}
@@ -423,13 +437,21 @@ function Portal({ portal }: { portal: RepPortalState }) {
                 showCollectAmount={data.config.showCollectAmount}
                 reviewMode={reviewMode}
                 photoSlot={
-                  photoMissing(order) ? (
-                    <DeliveredPhoto
-                      order={order}
-                      withLocation={reviewMode}
-                      onRetry={portal.retryPhotos}
-                      onAdd={(photo) => portal.addPhoto(order, photo)}
-                    />
+                  photoMissing(order) || (order.status === "DELIVERED" && reviewPhotoMissing(order)) ? (
+                    <>
+                      <DeliveredPhoto
+                        order={order}
+                        withLocation={reviewMode}
+                        onRetry={portal.retryPhotos}
+                        onAdd={(photo) => portal.addPhoto(order, photo)}
+                      />
+                      <RecojoPhoto
+                        order={order}
+                        withLocation={reviewMode}
+                        onRetry={portal.retryPhotos}
+                        onAdd={(photo) => portal.addReviewPhoto(order, photo)}
+                      />
+                    </>
                   ) : null
                 }
                 onOpen={() => {
@@ -439,6 +461,21 @@ function Portal({ portal }: { portal: RepPortalState }) {
               />
             ))}
           </div>
+        )}
+
+        {toReturn.length > 0 && (
+          <section data-testid="rep-devolver" className="mx-4 mt-4 rounded-xl border border-[#b4520c]/30 bg-white p-4">
+            <p className="font-heading text-base font-bold text-[#1F2937]">Devolver a almacén</p>
+            <ul className="mt-2 space-y-2">
+              {toReturn.map((order) => (
+                <li key={order.orderId} className="text-sm text-[#1F2937]">
+                  <span className="font-semibold">{(order.cambio?.recoge ?? []).join(", ") || "Lo que recogiste"}</span>
+                  <span className="block text-xs text-[#6B7280]">{order.orderNumber}</span>
+                </li>
+              ))}
+            </ul>
+            <p className="mt-2 text-xs text-[#6B7280]">Está a tu cargo hasta que almacén confirme que lo recibió.</p>
+          </section>
         )}
 
         {cashDeposit && <div className="px-4 pt-4">{depositCard(true)}</div>}
