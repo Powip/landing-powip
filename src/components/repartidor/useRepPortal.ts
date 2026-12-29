@@ -322,11 +322,12 @@ export function useRepPortal(token: string, apiBase: string | undefined): RepPor
     [reportUpload],
   );
 
-  /** Reintenta la cola en orden; se detiene en el primer fallo de red. */
-  const flush = useCallback(async () => {
-    if (!apiBase || flushing.current || queueRef.current.length === 0) return;
+  /** Reintenta la cola en orden; se detiene en el primer fallo de red. Devuelve el motivo si rechazaron `mine`. */
+  const flush = useCallback(async (mine?: string): Promise<string | null> => {
+    if (!apiBase || flushing.current || queueRef.current.length === 0) return null;
     flushing.current = true;
     let sentAny = false;
+    let refused: string | null = null;
     try {
       for (const queued of [...queueRef.current]) {
         const action = await withStoredPhoto(queued, token);
@@ -336,15 +337,18 @@ export function useRepPortal(token: string, apiBase: string | undefined): RepPor
         setQueueBoth(queueRef.current.filter((item) => item.key !== action.key));
         if (action.photoStored) await devicePhotoStore.remove(action.key).catch(() => undefined);
         if (outcome.kind === "rejected") {
-          setRejected((list) => [...list, `${action.orderNumber}: ${outcome.message}`]);
+          if (action.key === mine) refused = outcome.message;
+          else setRejected((list) => [...list, `${action.orderNumber}: ${outcome.message}`]);
           // Una revisión que no se registró no tiene foto que subir.
-          if (action.type === "REVISION") await forgetPhotos((photo) => photo.kind === "recojo" && photo.orderId === action.orderId);
+          if (action.type === "REVISION" && !queueRef.current.some((item) => item.type === "REVISION" && item.orderId === action.orderId))
+            await forgetPhotos((photo) => photo.kind === "recojo" && photo.orderId === action.orderId);
         } else sentAny = true;
       }
     } finally {
       flushing.current = false;
     }
     if (sentAny) await load();
+    return refused;
   }, [apiBase, forgetPhotos, load, reportAction, setQueueBoth, token]);
 
   useEffect(() => {
@@ -361,7 +365,7 @@ export function useRepPortal(token: string, apiBase: string | undefined): RepPor
       })
       .catch(() => undefined)
       .then(load)
-      .then(flush)
+      .then(() => flush())
       .then(flushPhotos);
     if (apiBase) void sendFailures(fetch, apiBase, store, token);
     const sync = async () => {
@@ -385,10 +389,19 @@ export function useRepPortal(token: string, apiBase: string | undefined): RepPor
     };
   }, [apiBase, flush, flushPhotos, load, setPhotosBoth, store, token, url]);
 
-  /** Envía la acción; sin señal o con el servidor caído la deja en cola con su llave. */
+  /**
+   * Envía la acción; sin señal o con el servidor caído la deja en cola con su llave. Si el pedido ya tiene algo en cola,
+   * va detrás: mandarla directo haría que lo anterior llegue después y la pise.
+   */
   const submitAction = useCallback(
     async (action: QueuedAction): Promise<ActionResult> => {
       if (!apiBase) return { kind: "rejected", message: "Portal sin configurar." };
+      if (queueRef.current.some((item) => item.orderId === action.orderId)) {
+        setQueueBoth([...queueRef.current, await storeActionPhoto(action, token)]);
+        const refused = await flush(action.key);
+        if (refused) return { kind: "rejected", message: refused };
+        return { kind: queueRef.current.some((item) => item.key === action.key) ? "queued" : "sent" };
+      }
       const outcome =
         typeof navigator !== "undefined" && navigator.onLine === false
           ? ({ kind: "retry", status: 0 } as const)
@@ -403,7 +416,7 @@ export function useRepPortal(token: string, apiBase: string | undefined): RepPor
       await load();
       return { kind: "sent" };
     },
-    [apiBase, load, reportAction, setQueueBoth, token],
+    [apiBase, flush, load, reportAction, setQueueBoth, token],
   );
 
   const markFailed = useCallback<RepPortalState["markFailed"]>(

@@ -995,3 +995,29 @@ test("falta un producto: el adelanto cubre primero lo que recibe (total 89, adel
   assert.match(reported, /No faltaba nada/);
   assert.equal(actions.missingUrl("http://api", "T", "o-1"), "http://api/rep/T/orders/o-1/faltante");
 });
+
+test("cola: lo nuevo de un pedido va detrás de lo que ya espera, y si lo rechazan se ve el motivo", async () => {
+  const sent = [];
+  let respond = () => ({ kind: "retry", status: 0 });
+  const refs = [];
+  const fakeReact = {
+    useMemo: (fn) => fn(), useCallback: (fn) => fn, useEffect: () => {}, useState: (value) => [value, () => {}],
+    useRef: (current) => { const ref = { current }; refs.push(ref); return ref; },
+  };
+  const hook = load("../src/components/repartidor/useRepPortal.ts", {
+    react: fakeReact,
+    "./actions": { ...actions, sendAction: async (_f, _a, _t, action) => { sent.push(action.resultado); return respond(action); } },
+    "./photoFailures": photoFailures, "./photoMeta": photoMeta, "./offline": offline,
+    "./photoStore": { devicePhotoStore: { put: async () => {}, list: async () => [], remove: async () => {} } },
+  }, { navigator: { onLine: true }, fetch: async () => ({ ok: true, status: 200, json: async () => ({ active: true, orders: [] }) }), crypto, Date, Set, Promise, URL, Blob, FormData });
+  const portal = hook.useRepPortal("T", "http://api");
+  const order5 = { orderId: "o-1", orderNumber: "ORD-000005" };
+  const queue = () => [...(refs.find((ref) => Array.isArray(ref.current) && ref.current.some((item) => item?.type === "REVISION"))?.current ?? [])];
+  assert.equal((await portal.review(order5, "no_tiene", null)).kind, "queued");
+  assert.equal((await portal.review(order5, "mal", null)).kind, "queued");
+  assert.deepEqual([sent, queue().map((item) => item.resultado)], [["no_tiene", "no_tiene"], ["no_tiene", "mal"]]); // la nueva no se adelanta
+  sent.length = 0;
+  respond = (action) => (action.resultado === "bien" ? { kind: "rejected", status: 409, message: "Ya se entregó." } : { kind: "sent" });
+  assert.deepEqual({ ...(await portal.review(order5, "bien", null)) }, { kind: "rejected", message: "Ya se entregó." });
+  assert.deepEqual([sent, queue()], [["no_tiene", "mal", "bien"], []]);
+});
