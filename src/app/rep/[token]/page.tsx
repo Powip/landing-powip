@@ -144,6 +144,7 @@ function Portal({ portal }: { portal: RepPortalState }) {
   const reviewMode = Boolean(data.reviewMode);
   // Ajuste de la tienda: sin el campo (servidor viejo) se pide el código, como siempre.
   const requireCode = data.config.requireDeliveryCode !== false;
+  const requirePhoto = data.config.requirePhoto !== false;
   const payTo: RepartidorPayTo | null = reviewMode ? (data.payTo ?? null) : null;
   const cashDeposit: RepartidorCashDeposit | null = reviewMode ? (data.cashDeposit ?? null) : null;
   const depositSheet = depositing && cashDeposit && (
@@ -267,6 +268,7 @@ function Portal({ portal }: { portal: RepPortalState }) {
     <CodeSheet
       order={codingOrder}
       withLocation={reviewMode}
+      requirePhoto={requirePhoto}
       onClose={() => setCodingId(null)}
       onSubmit={(codigo, proof) => portal.validateCode(codingOrder, codigo, proof)}
       onDelivered={() => showConfirmed(codingOrder)}
@@ -279,6 +281,7 @@ function Portal({ portal }: { portal: RepPortalState }) {
       withLocation={reviewMode}
       onClose={() => setReleasingId(null)}
       noCodeRequired={!requireCode}
+      requirePhoto={requirePhoto}
       onSubmit={(proof) => (requireCode ? portal.deliverReleased(releasingOrder, proof) : portal.deliverNoCode(releasingOrder, proof))}
       onDelivered={() => {
         setReleasingId(null);

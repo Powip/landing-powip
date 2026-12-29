@@ -1021,3 +1021,65 @@ test("cola: lo nuevo de un pedido va detrás de lo que ya espera, y si lo rechaz
   assert.deepEqual({ ...(await portal.review(order5, "bien", null)) }, { kind: "rejected", message: "Ya se entregó." });
   assert.deepEqual([sent, queue()], [["no_tiene", "mal", "bien"], []]);
 });
+
+test("foto de entrega opcional (la tienda no la pide): título «opcional» y sin «No puedo tomar la foto»", () => {
+  const code = renderToStaticMarkup(React.createElement(codeSheet.default, {
+    order: order(), onClose: () => {}, onSubmit: async () => ({ ok: true }), onDelivered: () => {}, requirePhoto: false,
+  }));
+  assert.match(code, /Foto de la entrega \(opcional\)/);
+  assert.doesNotMatch(code, /obligatoria/);
+  assert.doesNotMatch(code, /No puedo tomar la foto/);
+  assert.match(code, /La foto de la entrega es opcional/);
+  assert.match(code, /Tomar foto/); // la puede tomar igual
+  const released = renderToStaticMarkup(React.createElement(releasedSheet.default, {
+    order: order(), onClose: () => {}, onSubmit: async () => ({ ok: true }), onDelivered: () => {}, noCodeRequired: true, requirePhoto: false,
+  }));
+  assert.match(released, /Foto de la entrega \(opcional\)/);
+  assert.doesNotMatch(released, /No puedo tomar la foto/);
+});
+
+test("foto de entrega: sin la clave del portal nuevo (servidor viejo) o con true se sigue pidiendo", () => {
+  for (const requirePhoto of [undefined, true]) {
+    const html = renderToStaticMarkup(React.createElement(releasedSheet.default, {
+      order: order(), onClose: () => {}, onSubmit: async () => ({ ok: true }), onDelivered: () => {}, requirePhoto,
+    }));
+    assert.match(html, /Foto de la entrega \(obligatoria\)/);
+    assert.match(html, /No puedo tomar la foto/);
+  }
+});
+
+test("entrega sin foto (skipPhoto): se confirma sin foto ni motivo y no queda nada por subir", async () => {
+  const bodies = [];
+  const refs = [];
+  const fakeReact = {
+    useMemo: (fn) => fn(), useCallback: (fn) => fn, useEffect: () => {}, useState: (value) => [value, () => {}],
+    useRef: (current) => { const ref = { current }; refs.push(ref); return ref; },
+  };
+  const hook = load("../src/components/repartidor/useRepPortal.ts", {
+    react: fakeReact,
+    "./actions": actions,
+    "./photoFailures": photoFailures, "./photoMeta": photoMeta, "./offline": offline,
+    "./photoStore": { devicePhotoStore: { put: async () => {}, list: async () => [], remove: async () => {} } },
+  }, {
+    navigator: { onLine: true },
+    fetch: async (url, init) => {
+      if (init?.method === "POST") {
+        bodies.push({ url, fields: Object.fromEntries(init.body.entries()) });
+        return new Response(JSON.stringify({ delivered: true }), { status: 200 });
+      }
+      return { ok: true, status: 200, json: async () => ({ active: true, orders: [] }) };
+    },
+    crypto, Date, Set, Promise, URL, Blob, FormData, Response,
+  });
+  const portal = hook.useRepPortal("T", "http://api");
+  const ref = { orderId: "o-1", orderNumber: "ORD-000005" };
+  const done = await portal.deliverNoCode(ref, { skipPhoto: true });
+  assert.equal(done.ok, true);
+  assert.equal(bodies.length, 1);
+  assert.match(bodies[0].url, /\/orders\/o-1\/deliver-no-code$/);
+  for (const field of ["photo", "photoPending", "noPhotoReason"]) assert.equal(field in bodies[0].fields, false, field);
+  const withCode = await portal.validateCode(ref, "1234", { skipPhoto: true });
+  assert.equal(withCode.ok, true);
+  assert.equal(bodies[1].fields.codigo, "1234");
+  assert.equal("noPhotoReason" in bodies[1].fields, false);
+});

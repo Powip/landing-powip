@@ -15,6 +15,8 @@ interface CodeSheetProps {
   onDelivered: (result: RepartidorDelivered) => void;
   /** Entrega validada: guarda la ubicación del celular junto a la foto. */
   withLocation?: boolean;
+  /** false = la tienda no pide foto en esta entrega: se puede confirmar solo con el código. Por defecto se pide. */
+  requirePhoto?: boolean;
 }
 
 /** Deja solo dígitos y como máximo 4 (sirve para pegar «7 2 8 4» o el código desde un SMS). */
@@ -24,7 +26,7 @@ export function onlyDigits(value: string): string {
 
 // Parte 3: el repartidor escribe el código que le dicta el cliente. 4 casillas numéricas: el foco avanza solo y
 // al completar los 4 dígitos se valida en el servidor. El servidor cuenta los intentos (5 errores bloquean).
-export default function CodeSheet({ order, onClose, onSubmit, onDelivered, withLocation = false }: CodeSheetProps) {
+export default function CodeSheet({ order, onClose, onSubmit, onDelivered, withLocation = false, requirePhoto = true }: CodeSheetProps) {
   const [digits, setDigits] = useState<string[]>(() => Array(LENGTH).fill(""));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -35,9 +37,12 @@ export default function CodeSheet({ order, onClose, onSubmit, onDelivered, withL
   const code = digits.join("");
 
   // Los dígitos se habilitan con la foto (o el motivo de por qué no hay): al tomarla, el foco pasa a la primera casilla.
+  // Sin foto obligatoria están habilitados desde el inicio.
+  // Con la foto opcional, la prueba «sin foto» llega justo después de abrir: ahí se enfoca (no con cualquier motivo escrito).
+  const skipped = !requirePhoto && proof !== null;
   useEffect(() => {
-    if (hasPhoto) inputs.current[0]?.focus();
-  }, [hasPhoto]);
+    if (hasPhoto || skipped) inputs.current[0]?.focus();
+  }, [hasPhoto, skipped]);
 
   const submit = async (value: string) => {
     if (saving || value.length !== LENGTH || !proof) return;
@@ -89,10 +94,14 @@ export default function CodeSheet({ order, onClose, onSubmit, onDelivered, withL
 
         <div className="mb-4 flex items-start gap-2 rounded-lg bg-[#C0DDDE] px-3 py-2 text-xs font-medium text-[#027778]">
           <KeyRound className="mt-0.5 h-4 w-4 shrink-0" />
-          <span>Toma la foto de la entrega y pide al cliente su código de 4 dígitos cuando ya tenga el pedido en sus manos.</span>
+          <span>
+            {requirePhoto
+              ? "Toma la foto de la entrega y pide al cliente su código de 4 dígitos cuando ya tenga el pedido en sus manos."
+              : "Pide al cliente su código de 4 dígitos cuando ya tenga el pedido en sus manos. La foto de la entrega es opcional."}
+          </span>
         </div>
 
-        <DeliveryPhotoField orderId={order.orderId} onChange={setProof} disabled={saving} withLocation={withLocation} />
+        <DeliveryPhotoField orderId={order.orderId} onChange={setProof} disabled={saving} withLocation={withLocation} required={requirePhoto} />
 
         <div className="mb-4 flex justify-center gap-3" data-testid="code-inputs">
           {digits.map((digit, index) => (

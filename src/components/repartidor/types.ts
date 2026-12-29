@@ -181,6 +181,8 @@ export interface RepartidorLink {
     requireDeliveryPhoto: boolean;
   /** false = la tienda no pide el código del cliente: se confirma con la foto. Ausente = se pide (como siempre). */
   requireDeliveryCode?: boolean;
+  /** false = la tienda (o la guía) no pide la foto de la entrega: es opcional. Ausente = se pide (como siempre). */
+  requirePhoto?: boolean;
   };
   totals: { orders: number; delivered: number };
   orders: RepartidorOrder[];

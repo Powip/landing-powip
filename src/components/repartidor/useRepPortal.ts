@@ -571,8 +571,9 @@ export function useRepPortal(token: string, apiBase: string | undefined): RepPor
           () => null,
         );
       }
+      // Sin foto porque la tienda no la pide: no viaja ni foto ni motivo (el servidor lo registra como «sin foto»).
       const extra: Record<string, string> =
-        "noPhotoReason" in proof ? { noPhotoReason: proof.noPhotoReason } : stored ? { photoPending: "true" } : photoMetaFields(photo);
+        "skipPhoto" in proof ? {} : "noPhotoReason" in proof ? { noPhotoReason: proof.noPhotoReason } : stored ? { photoPending: "true" } : photoMetaFields(photo);
       const outcome = await postForm<RepartidorDelivered>(
         fetch,
         codeActionUrl(apiBase, token, action, order.orderId),
