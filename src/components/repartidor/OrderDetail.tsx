@@ -3,9 +3,12 @@
 import { type ReactNode, useState } from "react";
 import { ArrowLeft, Banknote, CheckCircle2, Clock, CloudOff, KeyRound, Loader2, Lock, ShieldCheck, Smartphone, XCircle } from "lucide-react";
 import { money } from "./format";
+import FaltanteBlock from "./FaltanteBlock";
 import OrderCard from "./OrderCard";
 import PayToBlock from "./PayToBlock";
-import type { RepartidorCollectKind, RepartidorDriverPayment, RepartidorOrder, RepartidorPayTo } from "./types";
+import RecojoBlock, { needsReview } from "./RecojoBlock";
+import type { RepartidorCollectKind, RepartidorDriverPayment, RepartidorOrder, RepartidorPayTo, RepartidorRevision } from "./types";
+import type { ActionResult } from "./useRepPortal";
 
 type Outcome = { ok: true } | { ok: false; message: string };
 
@@ -34,6 +37,11 @@ interface OrderDetailProps {
   /** Entrega validada: la tienda revisa cada entrega; medios de pago del negocio para cobrar. */
   reviewMode?: boolean;
   payTo?: RepartidorPayTo | null;
+  /** FEAT-44: revisión de lo que entrega el cliente, su foto y «Falta un producto». */
+  onReview?: (resultado: RepartidorRevision, photo: Blob | null) => Promise<ActionResult>;
+  onAddReviewPhoto?: (photo: Blob) => Promise<void>;
+  onRetryPhotos?: () => void;
+  onMissing?: (items: Array<{ itemId: string; cantidad: number }>) => Promise<Outcome>;
 }
 
 const MAX_ATTEMPTS = 5;
@@ -93,6 +101,10 @@ export default function OrderDetail({
   onDeliverNoCode = () => undefined,
   reviewMode = false,
   payTo = null,
+  onReview,
+  onAddReviewPhoto = async () => undefined,
+  onRetryPhotos = () => undefined,
+  onMissing,
 }: OrderDetailProps) {
   const [busy, setBusy] = useState<"release" | "short" | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -111,11 +123,21 @@ export default function OrderDetail({
   // Si la tienda autorizó entregar con lo cobrado, ya no frena.
   const shortApproved = order.shortCollection === "APPROVED";
   const mustCollect = !order.cancelled && order.needsCollection && !shortApproved;
+  // FEAT-44: con algo que recoger, primero se revisa; sin aprobarlo no se cobra ni se entrega.
+  const mustReview = !closed && needsReview(order);
+  const reviewQueued = !closed && Boolean(order.recojo?.porEnviar);
+  const blocked = mustCollect || mustReview || reviewQueued;
   const payments = order.driverPayments ?? [];
   // El servidor solo acepta el pedido de autorización con un cobro ya registrado (no uno guardado sin señal).
   const partial = !closed && mustCollect && payments.some((payment) => payment.status === "PENDING");
   const missingText = order.uncoveredAmount !== null ? `Falta ${money(order.uncoveredAmount)}.` : "Falta cobrar una parte.";
-  const blockedText = partial ? "Cobra lo que falta o espera la autorización de la tienda." : "Primero registra el cobro.";
+  const blockedText = mustReview
+    ? order.recojo?.resultado
+      ? "No se hizo el cambio: la tienda decide qué sigue."
+      : "Primero revisa lo que te entrega el cliente."
+    : reviewQueued
+      ? "Espera a que se envíe la revisión."
+      : partial ? "Cobra lo que falta o espera la autorización de la tienda." : "Primero registra el cobro.";
   const rejectedPayment = payments.some((payment) => payment.status === "REJECTED");
 
   const run = async (kind: "release" | "short", action: () => Promise<Outcome>) => {
@@ -139,7 +161,12 @@ export default function OrderDetail({
         <div className="space-y-3 p-4">
           <OrderCard order={order} showCollectAmount={showCollectAmount} reviewMode={reviewMode} />
 
-          {mustCollect && (
+          {!order.cancelled && onReview && (
+            <RecojoBlock order={order} onReview={onReview} onAddPhoto={onAddReviewPhoto} onRetryPhotos={onRetryPhotos} withLocation={reviewMode} />
+          )}
+          {!order.cancelled && onMissing && <FaltanteBlock order={order} onSubmit={onMissing} />}
+
+          {mustCollect && !mustReview && (
             <section data-testid="rep-collect" className="rounded-xl border border-[#4C2FB5]/30 bg-white p-4">
               <p className="font-heading text-lg font-bold text-[#1F2937]">
                 {order.uncoveredAmount !== null ? `Cobrar ${money(order.uncoveredAmount)}` : "Cobra al cliente"}
@@ -250,13 +277,13 @@ export default function OrderDetail({
               <button
                 type="button"
                 onClick={onDeliverNoCode}
-                disabled={busy !== null || mustCollect}
+                disabled={busy !== null || blocked}
                 className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#4C2FB5] px-4 py-3 text-sm font-semibold text-white disabled:opacity-40"
               >
                 <CheckCircle2 className="h-4 w-4" />
                 Confirmar entrega
               </button>
-              {mustCollect && <p className="text-center text-xs text-[#6B7280]">{blockedText}</p>}
+              {blocked && <p className="text-center text-xs text-[#6B7280]">{blockedText}</p>}
             </>
           )}
 
@@ -268,13 +295,13 @@ export default function OrderDetail({
               <button
                 type="button"
                 onClick={onDeliverReleased}
-                disabled={busy !== null || mustCollect}
+                disabled={busy !== null || blocked}
                 className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#4C2FB5] px-4 py-3 text-sm font-semibold text-white disabled:opacity-40"
               >
                 <CheckCircle2 className="h-4 w-4" />
                 Entregar (liberado por la tienda)
               </button>
-              {mustCollect && <p className="text-center text-xs text-[#6B7280]">{blockedText}</p>}
+              {blocked && <p className="text-center text-xs text-[#6B7280]">{blockedText}</p>}
             </>
           )}
 
@@ -283,13 +310,13 @@ export default function OrderDetail({
               <button
                 type="button"
                 onClick={onEnterCode}
-                disabled={busy !== null || mustCollect}
+                disabled={busy !== null || blocked}
                 className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#4C2FB5] px-4 py-3 text-sm font-semibold text-white disabled:opacity-40"
               >
                 <KeyRound className="h-4 w-4" />
                 Confirmar entrega
               </button>
-              {mustCollect && <p className="text-center text-xs text-[#6B7280]">{blockedText}</p>}
+              {blocked && <p className="text-center text-xs text-[#6B7280]">{blockedText}</p>}
               {attemptsLeft < MAX_ATTEMPTS && (
                 <p className="text-center text-xs font-semibold text-amber-800">
                   {attemptsLeft === 1 ? "Te queda 1 intento." : `Te quedan ${attemptsLeft} intentos.`}

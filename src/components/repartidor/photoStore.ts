@@ -7,8 +7,8 @@ export interface StoredPhoto {
   token: string;
   orderId: string;
   orderNumber: string;
-  /** delivery: foto de una entrega · action: foto de un cobro o de un «No pude entregar» en cola. */
-  kind: "delivery" | "action";
+  /** delivery: foto de una entrega · recojo: de lo que entrega el cliente · action: de un cobro o de un «No pude entregar» en cola. */
+  kind: "delivery" | "recojo" | "action";
   blob: Blob;
   /** Hora y ubicación (`photoMetaFields`). */
   meta: Record<string, string>;

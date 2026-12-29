@@ -38,7 +38,7 @@ export default function OrderCard({ order, showCollectAmount, onOpen, reviewMode
         <div className="min-w-0">
           <p className="font-heading text-base font-bold text-[#1F2937]">{order.orderNumber}</p>
           <CambioTag cambio={order.cambio} />
-          {order.itemsSummary && <p className="mt-0.5 text-xs text-[#6B7280]">{order.itemsSummary}</p>}
+          {order.itemsSummary && !order.cambio?.entrega && <p className="mt-0.5 text-xs text-[#6B7280]">{order.itemsSummary}</p>}
         </div>
         <div className="flex shrink-0 flex-col items-end gap-1">
           <span className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${chip.className}`}>{chip.label}</span>

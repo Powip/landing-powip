@@ -16,12 +16,36 @@ export type RepartidorReviewStatus = "PENDING" | "APPROVED" | "REJECTED";
 
 export type RepartidorPhotoState = "OK" | "PENDING" | "NONE";
 
+/** Lo que el repartidor vio al revisar lo que entrega el cliente. */
+export type RepartidorRevision = "bien" | "mal" | "no_tiene";
+
+export interface RepartidorFalta {
+  itemId: string;
+  nombre: string;
+  cantidad: number;
+}
+
 export interface RepartidorOrder {
   orderId: string;
   orderNumber: string;
   itemsSummary: string;
   /** FEAT-44: no es una venta, es un faltante, cambio o recojo de otro pedido (un ms-ventas anterior no lo manda). */
-  cambio?: { tipo: "CAMBIO" | "FALTANTE" | "RECOJO" | "CANCELACION"; origen: string } | null;
+  cambio?: { tipo: "CAMBIO" | "FALTANTE" | "RECOJO" | "CANCELACION"; origen: string; entrega?: string[]; recoge?: string[] } | null;
+  /** FEAT-44: hay algo que recibir del cliente antes de entregar. `devolver`: ya lo tiene y almacén todavía no lo recibe. */
+  recojo?: {
+    resultado: RepartidorRevision | null;
+    foto: "OK" | "PENDING" | null;
+    devolver: boolean;
+    /** Solo en el celular: la revisión está guardada y todavía no llegó a la tienda. */
+    porEnviar?: boolean;
+    /** Solo en el celular: la foto está guardada y subiendo, o el servidor no la aceptó. */
+    fotoSubiendo?: boolean;
+    fotoError?: string;
+  };
+  /** FEAT-44: lo que el repartidor avisó que faltó; el cobro ya viene descontado. */
+  faltante?: { faltan: RepartidorFalta[]; descontado: number | null };
+  /** FEAT-44: lo que lleva el pedido (`valor` es de la línea entera). Solo viene si todavía puede avisar un faltante. */
+  productos?: Array<RepartidorFalta & { valor: number | null; pack?: boolean }>;
   customerName: string;
   dniMasked: string | null;
   phone: string | null;

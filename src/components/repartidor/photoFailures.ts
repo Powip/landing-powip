@@ -3,7 +3,7 @@ import type { KeyValueStore } from "./offline";
 // Fotos que fallaron: se avisa a la tienda (Links repartidores › «Fotos que fallaron al subir»). Solo el tipo de foto,
 // en qué paso falló y su tamaño; nunca datos del cliente. Sin señal, el aviso espera en el celular.
 
-export type PhotoKind = "entrega" | "pago" | "deposito" | "no_entregado";
+export type PhotoKind = "entrega" | "pago" | "deposito" | "no_entregado" | "recojo";
 
 export interface PhotoFailure {
   orderId?: string;

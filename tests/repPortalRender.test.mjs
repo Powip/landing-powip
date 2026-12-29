@@ -35,8 +35,12 @@ const offline = load("../src/components/repartidor/offline.ts", {});
 const actions = load("../src/components/repartidor/actions.ts", {}, { FormData, Blob, atob });
 const photoMeta = load("../src/components/repartidor/photoMeta.ts", {}, { WeakMap, Promise, Number, Date, setTimeout, clearTimeout });
 const payToBlock = load("../src/components/repartidor/PayToBlock.tsx", { "./format": format });
-const orderDetail = load("../src/components/repartidor/OrderDetail.tsx", { "./OrderCard": orderCard, "./format": format, "./PayToBlock": payToBlock });
 const photoPicker = load("../src/components/repartidor/PhotoPicker.tsx", { "./actions": actions, "./photoMeta": photoMeta });
+const recojoBlock = load("../src/components/repartidor/RecojoBlock.tsx", { "./PhotoPicker": photoPicker });
+const faltanteBlock = load("../src/components/repartidor/FaltanteBlock.tsx", { "./format": format });
+const orderDetail = load("../src/components/repartidor/OrderDetail.tsx", {
+  "./OrderCard": orderCard, "./format": format, "./PayToBlock": payToBlock, "./RecojoBlock": recojoBlock, "./FaltanteBlock": faltanteBlock,
+});
 const photoFailures = load("../src/components/repartidor/photoFailures.ts", {});
 const deliveredPhoto = load("../src/components/repartidor/DeliveredPhoto.tsx", { "./PhotoPicker": photoPicker });
 const failedSheet = load("../src/components/repartidor/FailedSheet.tsx", { "./PhotoPicker": photoPicker, "./format": format });
@@ -63,6 +67,7 @@ const page = load("../src/app/rep/[token]/page.tsx", {
   "@/components/repartidor/CloseDaySheet": closeDaySheet,
   "@/components/repartidor/DepositSheet": depositSheet,
   "@/components/repartidor/DeliveredPhoto": deliveredPhoto,
+  "@/components/repartidor/RecojoBlock": recojoBlock,
   "@/components/repartidor/PhotoPicker": photoPicker,
   "@/components/repartidor/format": format,
   "@/components/repartidor/useRepPortal": {
@@ -896,4 +901,97 @@ test("tarjeta: un faltante o cambio dice qué es y de qué pedido viene; una ven
   assert.match(html, /data-testid="rep-cambio"/);
   assert.match(html, /FALTANTE<\/span>de ORD-000001/);
   assert.doesNotMatch(render(link()), /rep-cambio/);
+});
+
+// FEAT-44 T3 (§6): primero recibe y revisa, después cobra y entrega.
+const recojo = (overrides = {}) => ({
+  cambio: { tipo: "CAMBIO", origen: "ORD-000001", entrega: ["1x Polo M"], recoge: ["1x Polo S"] },
+  recojo: { resultado: null, foto: null, devolver: false, ...overrides },
+});
+const changeDetail = (overrides, props = {}) => renderToStaticMarkup(React.createElement(orderDetail.default, {
+  order: order(overrides), showCollectAmount: true, allowVoucher: true, allowCash: true, onCollect: () => {}, onBack: () => {}, onFailed: () => {},
+  onEnterCode: () => {}, onRequestRelease: async () => ({ ok: true }), onDeliverReleased: () => {},
+  onReview: async () => ({ kind: "sent" }), onMissing: async () => ({ ok: true }), ...props,
+}));
+const button = (html, text) => new RegExp(`<button[^>]*>(?:(?!</button>).)*${text}`).exec(html)[0];
+
+test("recojo: sin revisar no se cobra ni se entrega, y rechazar también pide foto", () => {
+  const html = changeDetail({ ...recojo(), needsCollection: true, uncoveredAmount: 12 });
+  assert.match(html, /1\. Recibe primero/);
+  assert.match(html, /Entrega 1x Polo M/);
+  assert.match(html, /Recoge 1x Polo S/);
+  assert.match(html, /Es ese producto y esa talla/);
+  assert.match(html, /Está tal como se entregó: sin uso, con etiqueta y empaque/);
+  assert.match(html, /Si no pasa la revisión, no lo recibas ni dejes el nuevo\./);
+  assert.doesNotMatch(html, /data-testid="rep-collect"/);
+  assert.match(html, /Primero revisa lo que te entrega el cliente\./);
+  for (const text of ["Confirmar entrega", "No está como se entregó", "Recibí el producto"]) assert.match(button(html, text), /disabled=""/);
+  assert.doesNotMatch(button(html, "El cliente no lo tiene"), /disabled=""/);
+});
+
+test("recojo: aprobado abre el cobro y la entrega; rechazado no", () => {
+  const collect = changeDetail({ ...recojo({ resultado: "bien", foto: "OK" }), needsCollection: true, uncoveredAmount: 12 });
+  assert.match(collect, /Producto recibido/);
+  assert.match(collect, /Cobrar S\/ 12\.00/);
+  assert.doesNotMatch(button(changeDetail(recojo({ resultado: "bien", foto: "OK" })), "Confirmar entrega"), /disabled=""/);
+  const bad = changeDetail({ ...recojo({ resultado: "mal", foto: "OK" }), status: "FAILED", failureReason: "OTRO" });
+  assert.match(bad, /No está como se entregó/);
+  assert.match(bad, /Volver a revisar/);
+  assert.match(button(bad, "Confirmar entrega"), /disabled=""/);
+  // La revisión aprobada sin señal todavía no llegó: el servidor no aceptaría la entrega.
+  const queued = changeDetail(recojo({ resultado: "bien", porEnviar: true }));
+  assert.match(button(queued, "Confirmar entrega"), /disabled=""/);
+  assert.match(queued, /Espera a que se envíe la revisión\./);
+  // Solo recojo: no hay nada nuevo que dejar.
+  assert.doesNotMatch(changeDetail({ ...recojo(), cambio: { tipo: "RECOJO", origen: "ORD-1", entrega: [], recoge: ["1x Polo S"] } }), /ni dejes el nuevo/);
+  assert.doesNotMatch(changeDetail({}), /rep-recojo|rep-faltante|Falta un producto/);
+});
+
+test("recojo: «Devolver a almacén» y su foto pendiente no dejan cerrar el día", () => {
+  const closeButton = (html) => button(html, "Finalizar ruta y cerrar el día");
+  const back = render(link({ orders: [order({ ...recojo({ resultado: "bien", foto: "OK", devolver: true }), status: "DELIVERED" })] }));
+  assert.match(back, /Devolver a almacén/);
+  assert.match(back, /Devuelve a almacén lo que recogiste en ORD-000005\./);
+  assert.match(closeButton(back), /disabled=""/);
+  const photo = render(link({ orders: [order({ ...recojo({ resultado: "bien", foto: "PENDING" }), status: "DELIVERED" })] }));
+  assert.match(photo, /Falta la foto del producto que recibiste\./);
+  assert.match(closeButton(photo), /disabled=""/);
+  const received = render(link({ orders: [order({ ...recojo({ resultado: "bien", foto: "OK" }), status: "DELIVERED" })] }));
+  assert.doesNotMatch(received, /Devolver a almacén/);
+  assert.doesNotMatch(closeButton(received), /disabled=""/);
+});
+
+test("recojo sin señal: la revisión se ve al instante y viaja sin la foto si el celular la guardó", async () => {
+  const review = (resultado, extra = {}) => ({ type: "REVISION", key: "k", orderId: "o-1", orderNumber: "ORD-000005", resultado, photoPending: true, photo: null, createdAt: "", ...extra });
+  const [ok] = offline.applyQueue([order({ ...recojo(), status: "FAILED", failureReason: "OTRO" })], [review("bien")]);
+  assert.deepEqual([ok.status, ok.recojo.resultado, ok.recojo.porEnviar, ok.failureReason], ["ASSIGNED", "bien", true, null]);
+  const [bad] = offline.applyQueue([order(recojo())], [review("bien"), review("no_tiene")]);
+  assert.deepEqual([bad.status, bad.recojo.resultado, bad.failureNote], ["FAILED", "no_tiene", "El cliente no tiene el producto que debía entregar"]);
+  assert.equal(offline.applyQueue([order({ status: "DELIVERED", ...recojo() })], [review("mal")])[0].status, "DELIVERED");
+  assert.equal(actions.actionUrl("http://api", "T", review("mal")), "http://api/rep/T/orders/o-1/revision");
+  const pending = actions.actionBody(review("mal"));
+  assert.deepEqual([pending.get("resultado"), pending.get("photoPending"), pending.get("photo")], ["mal", "true", null]);
+  const joined = actions.actionBody(review("mal", { photo: "data:image/jpeg;base64,AAAA", photoPending: false, meta: { photoTakenAt: "x" } }));
+  assert.equal(joined.get("photoPending"), null);
+  assert.ok(joined.get("photo"));
+  assert.equal(joined.get("photoTakenAt"), "x");
+  assert.equal(actions.reviewPhotoUrl("http://api", "T", "o-1"), "http://api/rep/T/orders/o-1/revision/photo");
+});
+
+test("falta un producto: el adelanto cubre primero lo que recibe (total 89, adelanto 20, falta 50 → cobra 19)", () => {
+  const productos = [{ itemId: "a", nombre: "Polo", cantidad: 1, valor: 39 }, { itemId: "b", nombre: "Jean", cantidad: 1, valor: 50 }];
+  const base = order({ uncoveredAmount: 69, productos });
+  assert.equal(faltanteBlock.collectWithout(base, { b: 1 }), 19);
+  // Ya había avisado uno: se parte de lo que se cobraba antes.
+  const again = order({ uncoveredAmount: 19, productos, faltante: { faltan: [{ itemId: "b", nombre: "Jean", cantidad: 1 }], descontado: 50 } });
+  assert.equal(faltanteBlock.collectWithout(again, { a: 1 }), 30);
+  assert.equal(faltanteBlock.collectWithout(order({ uncoveredAmount: 0, productos }), { b: 1 }), 0);
+  assert.equal(faltanteBlock.collectWithout(order({ uncoveredAmount: 60, productos: [{ itemId: "a", nombre: "Media", cantidad: 3, valor: 60 }] }), { a: 1 }), 40);
+  assert.equal(faltanteBlock.collectWithout(order({ uncoveredAmount: null, productos }), { b: 1 }), null);
+  assert.match(changeDetail({ productos }), /Falta un producto/);
+  const reported = changeDetail({ productos, faltante: again.faltante });
+  assert.match(reported, /Falta: 1x Jean/);
+  assert.match(reported, /El cobro bajó S\/ 50\.00\./);
+  assert.match(reported, /No faltaba nada/);
+  assert.equal(actions.missingUrl("http://api", "T", "o-1"), "http://api/rep/T/orders/o-1/faltante");
 });
