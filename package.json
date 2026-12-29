@@ -10,7 +10,8 @@
     "test:tracking-key": "node --test tests/deliveryCode.test.mjs tests/pollingSecrets.test.mjs tests/trackingPageRender.test.mjs",
     "test:tracking-payment": "node --test tests/trackingPaymentAvailability.test.mjs",
     "test:rep": "node --test tests/repPortalRender.test.mjs",
-    "test:tracking-brand": "node --test tests/trackingBrand.test.mjs"
+    "test:tracking-brand": "node --test tests/trackingBrand.test.mjs",
+    "test:tracking-cambio": "node --test tests/cambioCliente.test.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.99.2",

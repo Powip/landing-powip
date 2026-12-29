@@ -29,6 +29,7 @@ import { reviewAmounts, totalBreakdown } from "@/components/rastreo/amounts";
 import { brandCssVars, brandInitials, readTrackingBrand } from "@/components/rastreo/brand";
 import AgencyPicker from "@/components/rastreo/AgencyPicker";
 import YapePanel from "@/components/rastreo/YapePanel";
+import CambioCliente from "@/components/rastreo/CambioCliente";
 import ReceiptConfirm from "@/components/rastreo/ReceiptConfirm";
 import UpsellList from "@/components/rastreo/UpsellList";
 import RecompraFlow from "@/components/rastreo/RecompraFlow";
@@ -124,11 +125,14 @@ export default function RastreoPage() {
 
   // Token secreto del link del cliente (?t=): sin él el API no devuelve la clave de envío.
   const rawToken = useSearchParams()?.get("t") ?? "";
-  const trackingToken = /^[A-Za-z0-9_-]{1,128}$/.test(rawToken) ? rawToken : "";
+  const urlToken = /^[A-Za-z0-9_-]{1,128}$/.test(rawToken) ? rawToken : "";
+  // El que devuelve el servidor al entrar con los 4 dígitos, que valen pocas veces por hora.
+  const [tokenRecibido, setTokenRecibido] = useState("");
+  const trackingToken = tokenRecibido || urlToken;
   const appUrl = process.env.NEXT_PUBLIC_FRONTEND_URL;
   // Afirmación firmada de la cuenta Powip con sesión en este navegador (solo para el registro de visitas del dueño).
   // Con token y URL de la app, la primera consulta espera a whoami para llevar la identidad; sin ellos no hay nada que esperar.
-  const needsIdentity = Boolean(trackingToken && appUrl);
+  const needsIdentity = Boolean(urlToken && appUrl);
   const [identity, setIdentity] = useState("");
   const [phoneLast4, setPhoneLast4] = useState("");
   const [phoneInput, setPhoneInput] = useState("");
@@ -450,6 +454,15 @@ export default function RastreoPage() {
             </div>
           </div>
         </div>
+
+        {/* Faltante, cambio o devolución, y «¿Un problema con tu pedido?» */}
+        <CambioCliente
+          orderNumber={orderNumber}
+          apiBase={process.env.NEXT_PUBLIC_API_VENTAS}
+          trackingToken={trackingToken}
+          phoneLast4={keyLocked ? "" : phoneLast4}
+          onToken={setTokenRecibido}
+        />
 
         {/* Timeline */}
         {!isCancelled && (
