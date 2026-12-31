@@ -62,6 +62,9 @@ const getStatusColor = (status: string) => {
       return "text-blue-500";
     case "EN_ENVIO":
       return "text-purple-500";
+    case "EN_RETORNO":
+    case "DEVUELTO_POR_RESOLVER":
+      return "text-amber-500";
     case "ENTREGADO":
       return "text-green-500";
     case "ANULADO":
@@ -83,6 +86,9 @@ const getStatusLabel = (status: string) => {
     case "EN_ENVIO":
     case "DESPACHADO":
       return "En Camino";
+    case "EN_RETORNO":
+    case "DEVUELTO_POR_RESOLVER":
+      return "Tu pedido está volviendo a la tienda";
     case "ENTREGADO":
       return "Entregado";
     case "ANULADO":
@@ -347,10 +353,10 @@ export default function RastreoPage() {
   const pickupAgency =
     data.shippingInfo?.shalomDestinationAgency || data.shippingInfo?.shippingOffice || null;
   // La clave de agencia espera el pago total; el código privado de Powip no (en COD se paga al recibir).
-  const deliveryCodeBlocked = !isCancelled && !privateCode && !hasConfirmedFullPayment(data) &&
+  const deliveryCodeBlocked = !isCancelled && clientState !== "volviendo" && !privateCode && !hasConfirmedFullPayment(data) &&
     Boolean(data.shippingInfo);
   // Link sin token de un pedido pagado: el servidor avisa que hay clave y pide los últimos 4 dígitos del celular.
-  const keyLocked = !isCancelled && !deliveryCode && data.shippingInfo?.shippingKeyLocked === true;
+  const keyLocked = !isCancelled && clientState !== "volviendo" && !deliveryCode && data.shippingInfo?.shippingKeyLocked === true;
   const upsellAntes = upsellOffers.filter((o) => o.showWhen === "antes" || o.showWhen === "ambos");
   const upsellDespues = upsellOffers.filter((o) => o.showWhen === "despues" || o.showWhen === "ambos");
   const customerAddress = [data.customer.district, data.customer.city, data.customer.province]
@@ -572,7 +578,7 @@ export default function RastreoPage() {
         </div>
 
         {/* Sección de Envío con Shalom */}
-        {data.shippingInfo && (
+        {data.shippingInfo && clientState !== "volviendo" && (
           <div className="bg-gradient-to-r from-blue-500/10 to-cyan-500/10 backdrop-blur-lg rounded-3xl p-6 border border-blue-500/30">
             <h3 className="text-white font-semibold mb-1 flex items-center gap-2">
               <Send className="h-5 w-5 text-blue-400" />
